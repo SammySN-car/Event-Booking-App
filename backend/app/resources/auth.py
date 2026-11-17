@@ -8,6 +8,7 @@ from flask_jwt_extended import create_access_token
 from backend.models.models import Users
 
 class Register(Resource):
+    """Handles POST requests to register a new user by accepting full_name, email_id, password, phone, and role. It validates that required fields are present and that the role is either 'organizer' or 'user', while also checking if a user with the provided email_id already exists. If validation passes, it hashes the password and commits the new user record to the database."""
     def post(self):
         data=request.get_json()
         full_name=data.get('full_name')
