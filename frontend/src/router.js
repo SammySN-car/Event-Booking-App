@@ -1,73 +1,47 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { homeFor, session } from '@/session'
 import Login from '@/views/Login.vue'
 import Signup from '@/views/Signup.vue'
-import OrganizerDashboard from '@/views/OrganizerDashboard.vue'
-import UserDashboard from '@/views/UserDashboard.vue'
 
+// Each tab is now its own address, so a refresh or a shared link keeps your place.
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes: [
-    {
-      path: '/',
-      name: 'login',
-      component: Login
-    },
-    {
-      path: '/register',
-      name: 'register',
-      component: Signup
-    },
+    { path: '/', name: 'login', component: Login, meta: { guest: true } },
+    { path: '/register', name: 'register', component: Signup, meta: { guest: true } },
     {
       path: '/admin',
-      name: 'organizer_dashboard',
-      component: OrganizerDashboard,
-      meta: { requiresAuth: true, role: 'organizer' }
+      component: () => import('@/views/OrganizerDashboard.vue'),
+      meta: { role: 'organizer' },
+      children: [
+        { path: '', name: 'organizer_dashboard', component: () => import('@/components/OrganizerEvents.vue') },
+        { path: 'bookings', name: 'organizer_bookings', component: () => import('@/components/OrganizerBookings.vue') },
+        { path: 'summary', name: 'organizer_summary', component: () => import('@/components/OrganizerSummary.vue') },
+      ],
     },
     {
       path: '/dashboard',
-      name: 'user_dashboard',
-      component: UserDashboard,
-      meta: { requiresAuth: true, role: 'user' }
-    }
-  ]
+      component: () => import('@/views/UserDashboard.vue'),
+      meta: { role: 'user' },
+      children: [
+        { path: '', name: 'user_dashboard', component: () => import('@/components/UserBrowse.vue') },
+        { path: 'tickets', name: 'user_tickets', component: () => import('@/components/UserTickets.vue') },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
 })
 
-// Navigation Guard
-router.beforeEach((to, from, next) => {
-  const token = localStorage.getItem('token')
-  let role = localStorage.getItem('role')
-
-  if (role && role !== 'organizer' && role !== 'user') {
-    role = null
+router.beforeEach((to) => {
+  const { token, role } = session()
+  const signedIn = token && (role === 'organizer' || role === 'user')
+  if (to.meta.guest) return signedIn ? homeFor(role) : true
+  const needed = to.matched.find((r) => r.meta.role)?.meta.role
+  if (needed) {
+    if (!signedIn) return { name: 'login' }
+    if (needed !== role) return homeFor(role)
   }
-
-  if (to.meta.requiresAuth) {
-    if (!token || !role) {
-      next({ name: 'login' })
-    } else if (to.meta.role && to.meta.role !== role) {
-      if (role === 'organizer' && to.name !== 'organizer_dashboard') {
-        next({ name: 'organizer_dashboard' })
-      } else if (role === 'user' && to.name !== 'user_dashboard') {
-        next({ name: 'user_dashboard' })
-      } else {
-        next()
-      }
-    } else {
-      next()
-    }
-  } else {
-    if (token && role && (to.name === 'login' || to.name === 'register')) {
-      if (role === 'organizer' && to.name !== 'organizer_dashboard') {
-        next({ name: 'organizer_dashboard' })
-      } else if (role === 'user' && to.name !== 'user_dashboard') {
-        next({ name: 'user_dashboard' })
-      } else {
-        next()
-      }
-    } else {
-      next()
-    }
-  }
+  return true
 })
 
 export default router

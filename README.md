@@ -1,6 +1,6 @@
 # Event Ticket Booking System
 
-A premium full-stack web application designed for browsing, booking, and managing ticket sales for events. Styled with a gorgeous glassmorphic Cyberpunk/Neon theme (featuring purple, pink, and cyan neon glows), this system lets organizers manage show listings and seat layouts while users select seats on an interactive grid.
+A premium full-stack web application designed for browsing, booking, and managing ticket sales for events. Organizers publish events with a seating plan; members pick a seat in a drawn auditorium and keep their tickets as stubs.
 
 ---
 
@@ -17,7 +17,7 @@ A premium full-stack web application designed for browsing, booking, and managin
 *   **Seat Alteration Restrictions**: Prevents editing event details or seat maps if active bookings are confirmed.
 
 ### 3. Interactive Seat Booking (User)
-*   **Visual Grid**: Beautiful seat-selection matrix showing available (green), selected (cyan), and booked (red) seats.
+*   **Seating plan**: the hall is drawn from the back, rows arcing around the stage with an aisle after seat 5; free, picked (gold) and taken (dark) seats are distinct.
 *   **Booking Validation**: Restricts booking once an event's date and start time are reached. Displays "Ended" dynamically if the end time is passed.
 
 ### 4. Background Jobs & Analytics
@@ -28,7 +28,7 @@ A premium full-stack web application designed for browsing, booking, and managin
 
 ## Tech Stack
 *   **Backend**: Flask, Flask-SQLAlchemy, Flask-RESTful, Flask-JWT-Extended
-*   **Frontend**: Vue 3 (Composition API), Axios, Bootstrap 5 (CDN), Chart.js
+*   **Frontend**: Vue 3 (Composition API), Vue Router, Axios, Chart.js; no CSS framework
 *   **Database**: SQLite
 
 ---
@@ -85,3 +85,18 @@ A premium full-stack web application designed for browsing, booking, and managin
 *   `GET /user/home` - Retrieve user's booking history.
 *   `GET /user/export_csv` - Trigger Celery job for exporting CSV.
 *   `GET /user/export_csv/<file_name>` - Download completed CSV export.
+
+---
+
+## Tests
+
+```bash
+pip install pytest
+python -m pytest backend/tests
+```
+
+The tests use a throwaway SQLite file (`EVENT_DB_PATH`). They cover event ownership, seat validation, who may cancel, seat-count limits and the CSV export.
+
+## Interface
+
+A box office with the house lights up: crimson (the curtain) for actions, gold (the usher's torch) for the seat you picked, and tickets shown as stubs with a tear-off seat code. Type is Bricolage Grotesque for headings, Instrument Sans for text and Space Mono for codes. Set `VITE_API_URL` if the API is not on `http://localhost:5000`, and `JWT_SECRET_KEY` for anything beyond local use.

@@ -4,6 +4,8 @@ from backend.utils.db import db
 from backend.models.models import Event,Booking,Users
 from backend.utils.jwt_utils import organizer_required
 from sqlalchemy import text
+import csv
+import os
 
 class OrganizerSummary(Resource):
     @jwt_required()
@@ -41,21 +43,33 @@ class UserSummary(Resource):
 
         return {'message':'here are the reports','total_bookings':total_bookings,'confirmed':confirmed,'cancelled':cancelled},200
 
+EXPORTS_DIR=os.path.abspath(os.path.join(os.path.dirname(__file__),'..','..','exports'))
+
+
+def write_export(user_id):
+    """Write the caller's booking history to exports/user_<id>_export.csv."""
+    os.makedirs(EXPORTS_DIR,exist_ok=True)
+    path=os.path.join(EXPORTS_DIR,f"user_{user_id}_export.csv")
+    rows=Booking.query.filter_by(user_id=int(user_id)).order_by(Booking.id).all()
+    with open(path,'w',newline='',encoding='utf-8') as fh:
+        out=csv.writer(fh)
+        out.writerow(['ticket_id','event','venue','date','start_time','seat','price','status','booked_at'])
+        for b in rows:
+            e=b.event
+            out.writerow([b.ticket_id,e.name if e else '',e.venue if e else '',e.date if e else '',
+                          e.start_time if e else '',f"{b.seat.row}{b.seat.number}" if b.seat else '',
+                          e.price if e else '',b.status,b.booking_timestamp])
+    return path
+
+
 class CSVExport(Resource):
     @jwt_required()
     def get(self):
-        import os
         user_id = get_jwt_identity()
-        file_name = f"user_{user_id}_export.csv"
-        
-        try:
-            from backend.celery_tasks import export_csv
-            task = export_csv.delay(user_id)
-            task_id = task.id
-        except Exception:
-            task_id = "dummy_task_id"
-            
-        return {'message': 'CSV export task started', 'task_id': task_id, 'file_name': file_name}, 202
+        # backend/celery_tasks.py has no task, so the old code never produced a file.
+        # The export is small; write it now.
+        write_export(user_id)
+        return {'message': 'CSV export ready', 'file_name': f"user_{user_id}_export.csv"}, 202
 
 class CSVDownload(Resource):
     @jwt_required()
@@ -68,8 +82,7 @@ class CSVDownload(Resource):
         if file_name != expected_file:
             return {"message": "You are not authenticated for this file"}, 403
         
-        exports_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'exports'))
-        file_path = os.path.join(exports_dir, expected_file)
+        file_path = os.path.join(EXPORTS_DIR, expected_file)
 
         if os.path.exists(file_path):
             return send_file(file_path, as_attachment=True)
