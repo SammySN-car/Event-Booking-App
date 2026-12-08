@@ -1,220 +1,143 @@
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
-import axios from 'axios'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import api, { errorMessage } from '@/api/client'
+import { eventStatus } from '@/session'
+import TicketStub from './TicketStub.vue'
 
 const bookings = ref([])
-const message = ref('')
-const isSuccess = ref(false)
-const token = localStorage.getItem('token')
+const error = ref('')
+const notice = ref('')
+const loading = ref(true)
+const confirmId = ref(null)
+const exportState = ref('idle') // idle | working | ready | failed
+const exportUrl = ref('')
+let poll = null
 
-// CSV Export States
-const exportMessage = ref('')
-const downl = ref('')
-const downR = ref(false)
-let starpoll = null
-
-const fetchMyTickets = async () => {
-    try {
-        const response = await axios.get('http://localhost:5000/user/home', {
-            headers: { Authorization: `Bearer ${token}` }
-        })
-        bookings.value = response.data.all_bookings
-    } catch (err) {
-        message.value = err.response?.data?.message || 'Failed to fetch tickets'
-        isSuccess.value = false
-    }
+async function load() {
+  try {
+    const { data } = await api.get('/user/home')
+    bookings.value = data.all_bookings
+  } catch (err) {
+    error.value = errorMessage(err)
+  } finally {
+    loading.value = false
+  }
 }
 
-const cancelTicket = async (bookingId) => {
-    if (!confirm('Are you sure you want to cancel this booking? This action is permanent.')) return
-    try {
-        const response = await axios.put(`http://localhost:5000/user/release/${bookingId}`, {}, {
-            headers: { Authorization: `Bearer ${token}` }
-        })
-        message.value = response.data.message || 'Ticket booking cancelled successfully'
-        isSuccess.value = true
-        fetchMyTickets()
-    } catch (err) {
-        message.value = err.response?.data?.message || 'Failed to cancel ticket'
-        isSuccess.value = false
-    }
+async function cancel(id) {
+  error.value = ''
+  try {
+    await api.put(`/user/release/${id}`, {})
+    notice.value = 'Ticket cancelled. The seat is free for someone else.'
+    confirmId.value = null
+    await load()
+  } catch (err) {
+    error.value = errorMessage(err)
+  }
 }
 
-// CSV Export Methods
-const triggerExport = async () => {
-    try {
-        const pat = await axios.get('http://localhost:5000/user/export_csv', {
-            headers: { Authorization: `Bearer ${token}` }
-        })
-        const file_name = pat.data.file_name
-        localStorage.setItem('file_name', file_name)
-        exportMessage.value = 'CSV Export has been scheduled and is processing...'
-        stpoll()
-    } catch (err) {
-        exportMessage.value = 'Failed to schedule CSV export'
-    }
+async function check() {
+  const name = localStorage.getItem('file_name')
+  if (!name) return
+  try {
+    const res = await api.get(`/user/export_csv/${name}`, { responseType: 'blob' })
+    exportUrl.value = URL.createObjectURL(res.data)
+    exportState.value = 'ready'
+    stop()
+  } catch {
+    /* not ready yet */
+  }
+}
+function stop() {
+  if (poll) clearInterval(poll)
+  poll = null
+}
+async function startExport() {
+  exportState.value = 'working'
+  try {
+    const { data } = await api.get('/user/export_csv')
+    localStorage.setItem('file_name', data.file_name)
+    await check()
+    if (exportState.value !== 'ready') poll = setInterval(check, 2000)
+  } catch {
+    exportState.value = 'failed'
+  }
+}
+function doneExport() {
+  localStorage.removeItem('file_name')
+  if (exportUrl.value) URL.revokeObjectURL(exportUrl.value)
+  exportState.value = 'idle'
 }
 
-const checkdownl = async () => {
-    const file_name = localStorage.getItem('file_name')
-    if (!file_name || file_name === 'none') return
+onMounted(load)
+onBeforeUnmount(stop)
 
-    try {
-        const pat = await axios.get(`http://localhost:5000/user/export_csv/${file_name}`, {
-            headers: { Authorization: `Bearer ${token}` },
-            responseType: 'blob'
-        })
-        if (pat.status === 200) {
-            downl.value = URL.createObjectURL(pat.data)
-            downR.value = true
-            exportMessage.value = 'CSV Export complete! Ready for download.'
-            if (starpoll) {
-                clearInterval(starpoll)
-                starpoll = null
-            }
-        }
-    } catch (e) {
-        // Not ready yet
-    }
-}
-
-const stpoll = () => {
-    if (starpoll) clearInterval(starpoll)
-    starpoll = setInterval(checkdownl, 3000)
-}
-
-const cleardownl = () => {
-    localStorage.removeItem('file_name')
-    downR.value = false
-    exportMessage.value = ''
-    if (downl.value) {
-        URL.revokeObjectURL(downl.value)
-        downl.value = ''
-    }
-}
-
-onMounted(() => {
-    fetchMyTickets()
-    const file_name = localStorage.getItem('file_name')
-    if (file_name && file_name !== 'none') {
-        stpoll()
-    }
-})
-
-onBeforeUnmount(() => {
-    if (starpoll) {
-        clearInterval(starpoll)
-        starpoll = null
-    }
-})
+const upcoming = computed(() => bookings.value.filter((b) => b.status === 'confirmed' && eventStatus(b) !== 'ended'))
+const past = computed(() => bookings.value.filter((b) => b.status !== 'confirmed' || eventStatus(b) === 'ended'))
 </script>
 
 <template>
-    <div>
-        <h3 class="mb-4">My Booked Tickets & History</h3>
-
-        <div v-if="message" class="alert mb-3" :class="isSuccess ? 'alert-success' : 'alert-danger'" role="alert">
-            {{ message }}
-        </div>
-
-        <div class="row">
-            <!-- Active Tickets -->
-            <div class="col-12 mb-4">
-                <div class="card shadow-sm border-0">
-                    <div class="card-body">
-                        <h5 class="card-title text-primary mb-3">Active Tickets</h5>
-                        <div class="table-responsive">
-                            <table class="table table-striped align-middle">
-                                <thead>
-                                    <tr>
-                                        <th>Booking ID</th>
-                                        <th>Event Name</th>
-                                        <th>Venue</th>
-                                        <th>Date & Time</th>
-                                        <th>Seat Code</th>
-                                        <th>Ticket ID</th>
-                                        <th>Booked At</th>
-                                        <th>Status</th>
-                                        <th>Action</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr v-for="b in bookings.filter(x => x.status === 'confirmed')" :key="b.id">
-                                        <td>{{ b.id }}</td>
-                                        <td><strong>{{ b.event_name }}</strong></td>
-                                        <td>{{ b.venue }}</td>
-                                        <td>{{ b.date }}</td>
-                                        <td><span class="badge bg-secondary">{{ b.seat }}</span></td>
-                                        <td><code>{{ b.ticket_id }}</code></td>
-                                        <td><small>{{ b.booking_timestamp }}</small></td>
-                                        <td><span class="badge bg-success">Confirmed</span></td>
-                                        <td>
-                                            <button class="btn btn-sm btn-danger" @click="cancelTicket(b.id)">
-                                                Cancel Ticket
-                                            </button>
-                                        </td>
-                                    </tr>
-                                    <tr v-if="bookings.filter(x => x.status === 'confirmed').length === 0">
-                                        <td colspan="9" class="text-center text-muted py-3">You don't have any active ticket bookings.</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Cancelled History -->
-            <div class="col-12 mb-4">
-                <div class="card shadow-sm border-0">
-                    <div class="card-body">
-                        <h5 class="card-title text-secondary mb-3">Cancellation History</h5>
-                        <div class="table-responsive">
-                            <table class="table table-striped align-middle">
-                                <thead>
-                                    <tr>
-                                        <th>Booking ID</th>
-                                        <th>Event Name</th>
-                                        <th>Venue</th>
-                                        <th>Date & Time</th>
-                                        <th>Seat Code</th>
-                                        <th>Ticket ID</th>
-                                        <th>Status</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    <tr v-for="b in bookings.filter(x => x.status === 'cancelled')" :key="b.id">
-                                        <td>{{ b.id }}</td>
-                                        <td><strong>{{ b.event_name }}</strong></td>
-                                        <td>{{ b.venue }}</td>
-                                        <td>{{ b.date }}</td>
-                                        <td><span class="badge bg-light text-dark">{{ b.seat }}</span></td>
-                                        <td><code>{{ b.ticket_id }}</code></td>
-                                        <td><span class="badge bg-danger">Cancelled</span></td>
-                                    </tr>
-                                    <tr v-if="bookings.filter(x => x.status === 'cancelled').length === 0">
-                                        <td colspan="7" class="text-center text-muted py-3">No cancelled bookings found.</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Export CSV Section -->
-        <hr class="my-4">
-        <div class="d-flex align-items-center flex-wrap gap-3">
-            <button class="btn btn-outline-primary" @click="triggerExport">Export Booking History (CSV)</button>
-            <button v-if="downR" class="btn btn-secondary" @click="cleardownl">Clear Export</button>
-        </div>
-
-        <div v-if="exportMessage" class="alert mt-3" :class="downR ? 'alert-success' : 'alert-info'" role="alert">
-            {{ exportMessage }}
-            <div v-if="downR" class="mt-2">
-                <a :href="downl" target="_blank" class="btn btn-success btn-sm" download="booking_history.csv">Download CSV</a>
-            </div>
-        </div>
+  <div>
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">Wallet</p>
+        <h1 class="page-title">My tickets</h1>
+        <p class="page-lead">Show the seat on the stub at the door.</p>
+      </div>
+      <div class="actions">
+        <button v-if="exportState === 'idle' || exportState === 'failed'" class="btn btn-secondary" type="button" @click="startExport">Export history (CSV)</button>
+        <span v-else-if="exportState === 'working'" class="muted">Preparing your CSV…</span>
+        <template v-else>
+          <a :href="exportUrl" download="booking-history.csv" class="btn btn-primary">Download CSV</a>
+          <button class="btn btn-quiet" type="button" @click="doneExport">Done</button>
+        </template>
+      </div>
     </div>
+
+    <p v-if="exportState === 'failed'" class="notice notice-error">The export could not start. Try again.</p>
+    <p v-if="error" class="notice notice-error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="notice notice-ok" role="status">{{ notice }}</p>
+
+    <h2 class="section-title">Upcoming</h2>
+    <p v-if="loading" class="muted">Loading tickets…</p>
+    <div v-else-if="!upcoming.length" class="panel empty">
+      <strong>No upcoming tickets</strong>
+      <router-link to="/dashboard" class="btn btn-primary" style="margin-top: 12px">Find an event</router-link>
+    </div>
+    <div v-else class="tickets">
+      <TicketStub v-for="b in upcoming" :key="b.id" :ticket="b">
+        <span class="tag tag-ok">Confirmed</span>
+        <template v-if="confirmId === b.id">
+          <span class="muted small">Cancel this ticket?</span>
+          <button class="btn btn-primary btn-sm" type="button" @click="cancel(b.id)">Yes, cancel</button>
+          <button class="btn btn-secondary btn-sm" type="button" @click="confirmId = null">Keep it</button>
+        </template>
+        <button v-else class="btn btn-quiet btn-sm" type="button" @click="confirmId = b.id">Cancel ticket</button>
+      </TicketStub>
+    </div>
+
+    <template v-if="past.length">
+      <h2 class="section-title past-title">Past and cancelled</h2>
+      <div class="panel table-wrap">
+        <table class="table">
+          <thead><tr><th>Event</th><th>Date</th><th>Seat</th><th>Ticket</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr v-for="b in past" :key="b.id">
+              <td><strong>{{ b.event_name }}</strong><br /><span class="muted">{{ b.venue }}</span></td>
+              <td class="mono">{{ b.date }}</td>
+              <td class="mono">{{ b.seat }}</td>
+              <td class="mono">{{ b.ticket_id }}</td>
+              <td><span class="tag" :class="b.status === 'cancelled' ? 'tag-cancelled' : 'tag-ended'">{{ b.status === 'cancelled' ? 'Cancelled' : 'Past' }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+  </div>
 </template>
+
+<style scoped>
+.tickets { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
+.past-title { margin-top: 32px; }
+.small { font-size: 13px; }
+</style>

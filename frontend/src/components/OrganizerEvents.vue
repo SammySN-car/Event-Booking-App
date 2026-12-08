@@ -1,237 +1,150 @@
 <script setup>
-import { ref, onMounted } from 'vue'
-import axios from 'axios'
+import { onMounted, ref } from 'vue'
+import api, { errorMessage } from '@/api/client'
+import { dateParts, eventStatus, money } from '@/session'
+import SeatMap from './SeatMap.vue'
 
+const blank = () => ({ id: null, name: '', venue: '', date: '', start_time: '', end_time: '', price: 0, total_seats: 50 })
 const events = ref([])
-const message = ref('')
-const isSuccess = ref(false)
-const token = localStorage.getItem('token')
+const form = ref(null) // null when the form is closed
+const error = ref('')
+const formError = ref('')
+const notice = ref('')
+const busy = ref(false)
+const loading = ref(true)
+const confirmId = ref(null)
 
-// Form states
-const showAddForm = ref(false)
-const showEditForm = ref(false)
+async function load() {
+  try {
+    const { data } = await api.get('/admin/home')
+    events.value = data.all_events
+  } catch (err) {
+    error.value = errorMessage(err)
+  } finally {
+    loading.value = false
+  }
+}
+onMounted(load)
 
-const newEvent = ref({
-    name: '',
-    venue: '',
-    date: '',
-    start_time: '',
-    end_time: '',
-    price: 0,
-    total_seats: 50
-})
-
-const editEventData = ref({
-    id: null,
-    name: '',
-    venue: '',
-    date: '',
-    start_time: '',
-    end_time: '',
-    price: 0,
-    total_seats: 50
-})
-
-const fetchEvents = async () => {
-    try {
-        const response = await axios.get('http://localhost:5000/admin/home', {
-            headers: { Authorization: `Bearer ${token}` }
-        })
-        events.value = response.data.all_events
-    } catch (err) {
-        message.value = err.response?.data?.message || 'Failed to fetch events'
-        isSuccess.value = false
-    }
+function openNew() {
+  form.value = blank()
+  formError.value = ''
+}
+function openEdit(e) {
+  form.value = { id: e.id, name: e.name, venue: e.venue, date: e.date, start_time: e.start_time, end_time: e.end_time, price: e.price, total_seats: e.total_seats }
+  formError.value = ''
+  window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-const addEvent = async () => {
-    try {
-        const response = await axios.post('http://localhost:5000/admin/add_lot', newEvent.value, {
-            headers: { Authorization: `Bearer ${token}` }
-        })
-        message.value = response.data.message || 'Event added successfully'
-        isSuccess.value = true
-        showAddForm.value = false
-        // Reset form
-        newEvent.value = { name: '', venue: '', date: '', start_time: '', end_time: '', price: 0, total_seats: 50 }
-        fetchEvents()
-    } catch (err) {
-        message.value = err.response?.data?.message || 'Failed to add event'
-        isSuccess.value = false
-    }
+async function save() {
+  busy.value = true
+  formError.value = ''
+  try {
+    const editing = form.value.id
+    if (editing) await api.put(`/admin/edit_lot/${form.value.id}`, form.value)
+    else await api.post('/admin/add_lot', form.value)
+    notice.value = editing ? 'Event updated.' : 'Event published. Its seats are open for booking.'
+    form.value = null
+    await load()
+  } catch (err) {
+    formError.value = err.response?.status === 409
+      ? 'Some of the seats you are removing are booked. Keep more seats, or cancel those bookings first.'
+      : errorMessage(err)
+  } finally {
+    busy.value = false
+  }
 }
 
-const editEvent = (event) => {
-    editEventData.value = { ...event }
-    showEditForm.value = true
-    showAddForm.value = false
+async function remove(id) {
+  error.value = ''
+  try {
+    await api.delete(`/admin/delete_lot/${id}`)
+    notice.value = 'Event deleted.'
+    confirmId.value = null
+    await load()
+  } catch (err) {
+    error.value = err.response?.status === 409 ? 'This event has confirmed bookings. Cancel them before deleting it.' : errorMessage(err)
+    confirmId.value = null
+  }
 }
-
-const updateEvent = async () => {
-    try {
-        const response = await axios.put(`http://localhost:5000/admin/edit_lot/${editEventData.value.id}`, editEventData.value, {
-            headers: { Authorization: `Bearer ${token}` }
-        })
-        message.value = response.data.message || 'Event updated successfully'
-        isSuccess.value = true
-        showEditForm.value = false
-        fetchEvents()
-    } catch (err) {
-        message.value = err.response?.data?.message || 'Failed to update event'
-        isSuccess.value = false
-    }
-}
-
-const deleteEvent = async (eventId) => {
-    if (!confirm('Are you sure you want to delete this event? This will release all booked seats.')) return
-    try {
-        const response = await axios.delete(`http://localhost:5000/admin/delete_lot/${eventId}`, {
-            headers: { Authorization: `Bearer ${token}` }
-        })
-        message.value = response.data.message || 'Event deleted successfully'
-        isSuccess.value = true
-        fetchEvents()
-    } catch (err) {
-        message.value = err.response?.data?.message || 'Failed to delete event'
-        isSuccess.value = false
-    }
-}
-
-onMounted(() => {
-    fetchEvents()
-})
 </script>
 
 <template>
-    <div>
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <h3>Manage Events</h3>
-            <button class="btn btn-success" @click="showAddForm = !showAddForm; showEditForm = false">
-                {{ showAddForm ? 'Cancel' : 'Create New Event' }}
-            </button>
-        </div>
-
-        <div v-if="message" class="alert mb-3" :class="isSuccess ? 'alert-success' : 'alert-danger'" role="alert">
-            {{ message }}
-        </div>
-
-        <!-- Add Event Form -->
-        <div v-if="showAddForm" class="card bg-light mb-4 shadow-sm border-0">
-            <div class="card-body">
-                <h5 class="card-title">Create New Event</h5>
-                <form @submit.prevent="addEvent">
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <label class="form-label">Event Name</label>
-                            <input type="text" class="form-control" v-model="newEvent.name" required placeholder="e.g. Summer Music Fest">
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label">Venue</label>
-                            <input type="text" class="form-control" v-model="newEvent.venue" required placeholder="e.g. Auditorium A">
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label">Date</label>
-                            <input type="date" class="form-control" v-model="newEvent.date" required>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label">Start Time</label>
-                            <input type="time" class="form-control" v-model="newEvent.start_time" required>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label">End Time</label>
-                            <input type="time" class="form-control" v-model="newEvent.end_time" required>
-                        </div>
-                        <div class="col-md-2">
-                            <label class="form-label">Ticket Price ($)</label>
-                            <input type="number" class="form-control" v-model.number="newEvent.price" min="0" required>
-                        </div>
-                        <div class="col-md-2">
-                            <label class="form-label">Total Seats</label>
-                            <input type="number" class="form-control" v-model.number="newEvent.total_seats" min="1" required>
-                        </div>
-                    </div>
-                    <button type="submit" class="btn btn-primary mt-3">Publish Event</button>
-                </form>
-            </div>
-        </div>
-
-        <!-- Edit Event Form -->
-        <div v-if="showEditForm" class="card bg-light mb-4 shadow-sm border-0 border-start border-primary border-4">
-            <div class="card-body">
-                <h5 class="card-title">Edit Event: {{ editEventData.name }}</h5>
-                <form @submit.prevent="updateEvent">
-                    <div class="row g-3">
-                        <div class="col-md-6">
-                            <label class="form-label">Event Name</label>
-                            <input type="text" class="form-control" v-model="editEventData.name" required>
-                        </div>
-                        <div class="col-md-6">
-                            <label class="form-label">Venue</label>
-                            <input type="text" class="form-control" v-model="editEventData.venue" required>
-                        </div>
-                        <div class="col-md-4">
-                            <label class="form-label">Date</label>
-                            <input type="date" class="form-control" v-model="editEventData.date" required>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label">Start Time</label>
-                            <input type="time" class="form-control" v-model="editEventData.start_time" required>
-                        </div>
-                        <div class="col-md-3">
-                            <label class="form-label">End Time</label>
-                            <input type="time" class="form-control" v-model="editEventData.end_time" required>
-                        </div>
-                        <div class="col-md-2">
-                            <label class="form-label">Ticket Price ($)</label>
-                            <input type="number" class="form-control" v-model.number="editEventData.price" min="0" required>
-                        </div>
-                        <div class="col-md-2">
-                            <label class="form-label">Total Seats</label>
-                            <input type="number" class="form-control" v-model.number="editEventData.total_seats" min="1" required>
-                        </div>
-                    </div>
-                    <div class="mt-3">
-                        <button type="submit" class="btn btn-primary me-2">Save Changes</button>
-                        <button type="button" class="btn btn-secondary" @click="showEditForm = false">Cancel</button>
-                    </div>
-                </form>
-            </div>
-        </div>
-
-        <!-- Events List -->
-        <div class="row row-cols-1 row-cols-md-2 g-4">
-            <div class="col" v-for="item in events" :key="item.id">
-                <div class="card shadow-sm h-100">
-                    <div class="card-body">
-                        <div class="d-flex justify-content-between align-items-start">
-                            <h4 class="card-title text-primary">{{ item.name }}</h4>
-                            <span class="badge bg-secondary">ID: {{ item.id }}</span>
-                        </div>
-                        <h6 class="card-subtitle mb-2 text-muted">{{ item.venue }} | {{ item.date }} @ {{ item.start_time }} - {{ item.end_time }}</h6>
-                        <p class="card-text">
-                            <strong>Ticket Price:</strong> ${{ item.price }} <br>
-                            <strong>Seats:</strong> {{ item.booked }} booked / {{ item.total_seats }} total
-                        </p>
-
-                        <div class="mb-3">
-                            <strong>Seat Map:</strong>
-                            <div class="d-flex flex-wrap gap-1 mt-2">
-                                <span v-for="seat in item.seats" :key="seat.id" class="badge" :class="seat.status === 'B' ? 'bg-danger' : 'bg-success'">
-                                    {{ seat.row }}{{ seat.number }}
-                                </span>
-                            </div>
-                        </div>
-
-                        <div class="mt-3">
-                            <button class="btn btn-sm btn-outline-primary me-2" @click="editEvent(item)">Edit</button>
-                            <button class="btn btn-sm btn-outline-danger" @click="deleteEvent(item.id)">Delete</button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div v-if="events.length === 0" class="col-12 text-center text-muted py-5">
-                No events found. Click "Create New Event" to publish one!
-            </div>
-        </div>
+  <div>
+    <div class="page-head">
+      <div>
+        <p class="eyebrow">Organizer</p>
+        <h1 class="page-title">My events</h1>
+        <p class="page-lead">Seats are laid out in rows of ten, A to Z, up to 260.</p>
+      </div>
+      <button v-if="!form" class="btn btn-primary" type="button" @click="openNew">New event</button>
     </div>
+
+    <p v-if="error" class="notice notice-error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="notice notice-ok" role="status">{{ notice }}</p>
+
+    <form v-if="form" class="panel event-form" @submit.prevent="save">
+      <h2 class="section-title">{{ form.id ? `Edit ${form.name}` : 'New event' }}</h2>
+      <p v-if="formError" class="notice notice-error" role="alert">{{ formError }}</p>
+      <div class="form-grid">
+        <label class="field wide"><span class="field-label">Event name</span><input v-model.trim="form.name" class="input" required /></label>
+        <label class="field wide"><span class="field-label">Venue</span><input v-model.trim="form.venue" class="input" required /></label>
+        <label class="field"><span class="field-label">Date</span><input v-model="form.date" class="input" type="date" required /></label>
+        <label class="field"><span class="field-label">Starts</span><input v-model="form.start_time" class="input" type="time" required /></label>
+        <label class="field"><span class="field-label">Ends</span><input v-model="form.end_time" class="input" type="time" required /></label>
+        <label class="field"><span class="field-label">Ticket price ($)</span><input v-model.number="form.price" class="input" type="number" min="0" required /></label>
+        <label class="field"><span class="field-label">Seats</span><input v-model.number="form.total_seats" class="input" type="number" min="1" max="260" required /></label>
+      </div>
+      <div class="actions form-actions">
+        <button class="btn btn-primary" type="submit" :disabled="busy">{{ busy ? 'Saving…' : form.id ? 'Save changes' : 'Publish event' }}</button>
+        <button class="btn btn-secondary" type="button" @click="form = null">Cancel</button>
+      </div>
+    </form>
+
+    <p v-if="loading" class="muted">Loading events…</p>
+    <div v-else-if="!events.length && !form" class="panel empty">
+      <strong>No events yet</strong>Publish one and its seating plan is created for you.
+    </div>
+
+    <div class="grid">
+      <article v-for="e in events" :key="e.id" class="panel event">
+        <header>
+          <p class="eyebrow">{{ dateParts(e.date).long }} · {{ e.start_time }}–{{ e.end_time }}</p>
+          <h2 class="section-title">{{ e.name }}</h2>
+          <p class="muted venue">{{ e.venue }}</p>
+        </header>
+        <div class="stats">
+          <span><strong>{{ e.booked }}</strong>/{{ e.total_seats }} sold</span>
+          <span><strong>{{ money(e.price * e.booked) }}</strong> taken</span>
+          <span v-if="eventStatus(e) !== 'upcoming'" class="tag" :class="eventStatus(e) === 'live' ? 'tag-live' : 'tag-ended'">{{ eventStatus(e) === 'live' ? 'On now' : 'Ended' }}</span>
+        </div>
+        <div class="fill" role="img" :aria-label="`${e.booked} of ${e.total_seats} seats sold`">
+          <span :style="{ width: `${e.total_seats ? (e.booked / e.total_seats) * 100 : 0}%` }" />
+        </div>
+        <SeatMap :seats="e.seats" readonly compact />
+        <div class="actions event-actions">
+          <button class="btn btn-secondary btn-sm" type="button" @click="openEdit(e)">Edit</button>
+          <template v-if="confirmId === e.id">
+            <button class="btn btn-primary btn-sm" type="button" @click="remove(e.id)">Delete for good</button>
+            <button class="btn btn-quiet btn-sm" type="button" @click="confirmId = null">Keep</button>
+          </template>
+          <button v-else class="btn btn-quiet btn-sm" type="button" @click="confirmId = e.id">Delete</button>
+        </div>
+      </article>
+    </div>
+  </div>
 </template>
+
+<style scoped>
+.event-form { margin-bottom: 20px; }
+.form-actions { margin-top: 18px; }
+.grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
+.event { display: flex; flex-direction: column; gap: 12px; }
+.event .section-title { margin: 0; }
+.venue { margin: 0; }
+.stats { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; font-size: 14px; color: var(--muted); }
+.stats strong { color: var(--ink); font-size: 16px; }
+.fill { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.fill span { display: block; height: 100%; background: var(--curtain); }
+.event-actions { margin-top: auto; padding-top: 4px; }
+</style>

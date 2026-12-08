@@ -3,16 +3,17 @@ from flask import request
 from flask_jwt_extended import jwt_required,get_jwt_identity
 from backend.utils.db import db
 from backend.models.models import Booking,Seat,Event,Users
-from backend.utils.jwt_utils import organizer_required
+from backend.utils.jwt_utils import organizer_required,user_required
 import datetime
 import uuid
 
 class BookTicket(Resource):
     @jwt_required()
+    @user_required
     def post(self, lot_id):
         user_id=get_jwt_identity()
-        data=request.get_json()
-        event_id=data.get('event_id')
+        data=request.get_json() or {}
+        event_id=data.get('event_id') or lot_id
         seat_id=data.get('seat_id')
 
         if not all([event_id,seat_id]):
@@ -37,6 +38,9 @@ class BookTicket(Resource):
         seat=Seat.query.get(seat_id)
         if not seat:
             return {'message':'seat not found'},404
+        # The seat must belong to this event; any seat id used to be accepted.
+        if seat.event_id!=event.id:
+            return {'message':'seat not found'},404
         if seat.status=='B':
             return {'message':'seat already booked'},409
 
@@ -54,7 +58,7 @@ class BookTicket(Resource):
         db.session.add(booking)
         db.session.commit()
 
-        return {'message':'ticket booked successfully','ticket_id':ticket_id},201
+        return {'message':'ticket booked successfully','ticket_id':ticket_id,'seat':f'{seat.row}{seat.number}'},201
 
 class CancelBooking(Resource):
     @jwt_required()
@@ -62,12 +66,18 @@ class CancelBooking(Resource):
         booking=Booking.query.get(reservation_id)
         if not booking:
             return {'message':'booking not found'},404
+        # Only the ticket holder or the event's organizer may cancel.
+        event=Event.query.get(booking.event_id)
+        caller=str(get_jwt_identity())
+        if caller not in (str(booking.user_id),str(event.organizer_id) if event else None):
+            return {'message':'booking not found'},404
         if booking.status=='cancelled':
             return {'message':'already cancelled'},409
 
         booking.status='cancelled'
         seat=Seat.query.get(booking.seat_id)
-        seat.status='A'
+        if seat:
+            seat.status='A'
         db.session.commit()
 
         return {'message':'booking cancelled successfully'},200
@@ -81,9 +91,9 @@ class ViewBookings(Resource):
         if user.role=='organizer':
             events=Event.query.filter_by(organizer_id=int(user_id)).all()
             event_ids=[e.id for e in events]
-            bookings=Booking.query.filter(Booking.event_id.in_(event_ids)).all()
+            bookings=Booking.query.filter(Booking.event_id.in_(event_ids)).order_by(Booking.id.desc()).all()
         else:
-            bookings=Booking.query.filter_by(user_id=int(user_id)).all()
+            bookings=Booking.query.filter_by(user_id=int(user_id)).order_by(Booking.id.desc()).all()
 
         all_bookings=[]
         for b in bookings:
@@ -93,7 +103,9 @@ class ViewBookings(Resource):
                 'id':b.id,'ticket_id':b.ticket_id,'event_name':event.name if event else 'Unknown',
                 'venue':event.venue if event else '','date':event.date if event else '',
                 'seat':seat.row+str(seat.number) if seat else '','status':b.status,
-                'booking_timestamp':b.booking_timestamp,'user_id':b.user_id
+                'booking_timestamp':b.booking_timestamp,'user_id':b.user_id,
+                'start_time':event.start_time if event else '','end_time':event.end_time if event else '',
+                'price':event.price if event else 0,'user_name':b.user.full_name if b.user else ''
             })
 
         return {'message':'here are the details','all_bookings':all_bookings},200
