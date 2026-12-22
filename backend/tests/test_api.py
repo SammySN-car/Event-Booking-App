@@ -314,3 +314,12 @@ def test_non_json_or_non_object_bodies_get_a_400_everywhere(client):
     for path in ('/register', '/login'):
         assert client.post(path, json=['not', 'an', 'object']).status_code == 400
     assert client.post('/admin/add_lot', headers=organizer, json=[EVENT]).status_code == 400
+
+
+@pytest.mark.parametrize('raw, expected', [(None, 7), ('', 7), ('abc', 7), ('0', 7), ('-3', 7), ('12', 12)])
+def test_numeric_settings_tolerate_blank_or_bad_values(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv('SOME_LIMIT', raising=False)
+    else:
+        monkeypatch.setenv('SOME_LIMIT', raw)
+    assert auth.env_int('SOME_LIMIT', 7) == expected

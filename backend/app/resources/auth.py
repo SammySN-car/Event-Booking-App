@@ -13,9 +13,21 @@ from sqlalchemy import func
 from backend.models.models import Users
 
 EMAIL_RE=re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
-LOGIN_MAX_FAILURES=int(os.getenv('LOGIN_MAX_FAILURES','5'))
-LOGIN_WINDOW_SECONDS=int(os.getenv('LOGIN_WINDOW_SECONDS','900'))
-TOKEN_LIFETIME=datetime.timedelta(hours=int(os.getenv('JWT_EXPIRES_HOURS','24')))
+
+
+def env_int(name,default):
+    """Positive integer from the environment; blank, malformed or non-positive values fall back to default
+    instead of crashing the server at import (.env.example ships blank-able keys)."""
+    try:
+        value=int(os.getenv(name) or default)
+    except ValueError:
+        return default
+    return value if value>0 else default
+
+
+LOGIN_MAX_FAILURES=env_int('LOGIN_MAX_FAILURES',5)
+LOGIN_WINDOW_SECONDS=env_int('LOGIN_WINDOW_SECONDS',900)
+TOKEN_LIFETIME=datetime.timedelta(hours=env_int('JWT_EXPIRES_HOURS',24))
 
 # Failed login timestamps per (client address, email). In-memory, so it resets on restart
 # and is per-process; enough to slow down password guessing against a single server.

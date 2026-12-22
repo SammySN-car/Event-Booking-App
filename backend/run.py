@@ -10,7 +10,7 @@ app = Flask(__name__)
 cors_origins = [o.strip() for o in os.getenv('CORS_ORIGINS', 'http://localhost:5173').split(',') if o.strip()]
 CORS(app, resources={r"/*": {"origins": cors_origins}}, supports_credentials=True)
 
-app.config['JWT_SECRET_KEY'] = os.getenv('JWT_SECRET_KEY', 'dev-only-change-me')
+app.config['JWT_SECRET_KEY'] = os.getenv('JWT_SECRET_KEY') or 'dev-only-insecure-key-set-JWT_SECRET_KEY'
 app.config['JWT_TOKEN_LOCATION'] = ['headers']
 app.config['JWT_HEADER_NAME'] = 'Authorization'
 app.config['JWT_HEADER_TYPE'] = 'Bearer'
@@ -33,8 +33,8 @@ with app.app_context():
     if not Users.query.filter_by(role='organizer').first():
         adm = Users(
             full_name='ORGANIZER',
-            email_id=os.getenv('SEED_ORGANIZER_EMAIL', 'ORGANIZER@gmail.com'),
-            password=generate_password_hash(os.getenv('SEED_ORGANIZER_PASSWORD', 'organizer')),
+            email_id=os.getenv('SEED_ORGANIZER_EMAIL') or 'ORGANIZER@gmail.com',
+            password=generate_password_hash(os.getenv('SEED_ORGANIZER_PASSWORD') or 'organizer'),
             phone='0000000000',
             role='organizer'
         )
