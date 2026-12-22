@@ -59,9 +59,10 @@ def test_a_seat_from_another_event_cannot_be_booked(client):
     second = make_event(client, organizer, name='Second')
     user = signup(client, 'fan@example.com')
     foreign_seat = second['seats'][0]['id']
-    res = client.post(f"/user/book/{first['id']}", headers=user, json={'event_id': first['id'], 'seat_id': foreign_seat})
+    res = client.post(f"/user/book/{first['id']}", headers=user,
+                      json={'event_id': first['id'], 'seat_id': foreign_seat})
     assert res.status_code == 404
-    ok = client.post(f"/user/book/{first['id']}", headers=user, json={'event_id': first['id'], 'seat_id': first['seats'][0]['id']})
+    ok = book(client, user, first)
     assert ok.status_code == 201 and ok.get_json()['seat'] == 'A1'
 
 
@@ -70,7 +71,7 @@ def test_only_the_holder_or_the_organizer_can_cancel(client):
     event = make_event(client, organizer)
     holder = signup(client, 'fan@example.com')
     stranger = signup(client, 'stranger@example.com')
-    client.post(f"/user/book/{event['id']}", headers=holder, json={'event_id': event['id'], 'seat_id': event['seats'][0]['id']})
+    book(client, holder, event)
     booking_id = client.get('/user/home', headers=holder).get_json()['all_bookings'][0]['id']
     assert client.put(f'/user/release/{booking_id}', headers=stranger).status_code == 404
     assert client.put(f'/user/release/{booking_id}', headers=organizer).status_code == 200
@@ -87,7 +88,8 @@ def test_seat_count_is_validated(client):
 def test_reducing_seats_removes_from_the_back(client):
     organizer = signup(client, 'org@example.com', 'organizer')
     event = make_event(client, organizer)
-    assert client.put(f"/admin/edit_lot/{event['id']}", headers=organizer, json={**EVENT, 'total_seats': 10}).status_code == 200
+    res = client.put(f"/admin/edit_lot/{event['id']}", headers=organizer, json={**EVENT, 'total_seats': 10})
+    assert res.status_code == 200
     seats = client.get('/admin/home', headers=organizer).get_json()['all_events'][0]['seats']
     assert [f"{s['row']}{s['number']}" for s in seats] == [f'A{n}' for n in range(1, 11)]
 
@@ -96,7 +98,7 @@ def test_csv_export_produces_a_file(client):
     organizer = signup(client, 'org@example.com', 'organizer')
     event = make_event(client, organizer)
     user = signup(client, 'fan@example.com')
-    client.post(f"/user/book/{event['id']}", headers=user, json={'event_id': event['id'], 'seat_id': event['seats'][0]['id']})
+    book(client, user, event)
     name = client.get('/user/export_csv', headers=user).get_json()['file_name']
     res = client.get(f'/user/export_csv/{name}', headers=user)
     assert res.status_code == 200
@@ -204,7 +206,8 @@ def test_health_reports_ok_without_a_token(client):
 
 
 def test_register_rejects_bad_email_and_non_json_body(client):
-    res = client.post('/register', json={'full_name': 'x', 'email_id': 'not-an-email', 'password': 'pw', 'role': 'user'})
+    res = client.post('/register', json={'full_name': 'x', 'email_id': 'not-an-email',
+                                         'password': 'pw', 'role': 'user'})
     assert res.status_code == 400
     assert client.post('/register', data='nope', content_type='text/plain').status_code == 400
     assert client.post('/login', data='nope', content_type='text/plain').status_code == 400
@@ -246,7 +249,8 @@ def test_unpadded_dates_and_times_are_normalised(client):
     event = make_event(client, organizer, date='2099-1-5', start_time='9:30', end_time='10:00')
     assert (event['date'], event['start_time'], event['end_time']) == ('2099-01-05', '09:30', '10:00')
     # And an end before the start must not slip through string comparison ("10:00" < "9:30").
-    res = client.post('/admin/add_lot', headers=organizer, json={**EVENT, 'start_time': '10:00', 'end_time': '9:30'})
+    res = client.post('/admin/add_lot', headers=organizer,
+                      json={**EVENT, 'start_time': '10:00', 'end_time': '9:30'})
     assert res.status_code == 400
     make_event(client, organizer, name='Later', date='2099-01-10')
     user = signup(client, 'fan@example.com')

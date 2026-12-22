@@ -52,6 +52,7 @@ class Booking(db.Model):
     seat_id=db.Column(db.Integer,db.ForeignKey('SEAT.id',ondelete='CASCADE'),nullable=False)
     ticket_id=db.Column(db.String,unique=True,nullable=False)
     booking_timestamp=db.Column(db.String,nullable=False)
-    status=db.Column(db.String,db.CheckConstraint("status in ('confirmed','cancelled')"),nullable=False,default='confirmed')
+    status=db.Column(db.String,db.CheckConstraint("status in ('confirmed','cancelled')"),
+                     nullable=False,default='confirmed')
 
     __table_args__=(db.Index('ix_booking_user','user_id'),db.Index('ix_booking_event_status','event_id','status'))

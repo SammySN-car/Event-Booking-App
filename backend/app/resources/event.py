@@ -11,12 +11,13 @@ from datetime import datetime
 ROWS='ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 SEATS_PER_ROW=10
 MAX_SEATS=len(ROWS)*SEATS_PER_ROW
+FIELDS=('name','venue','date','start_time','end_time','price','total_seats')
 
 
 def _validate(data):
     """Clean event fields, or (None, error response)."""
-    fields={k:data.get(k) for k in ('name','venue','date','start_time','end_time','price','total_seats')}
-    if not all([fields['name'],fields['venue'],fields['date'],fields['start_time'],fields['end_time'],fields['total_seats']]):
+    fields={k:data.get(k) for k in FIELDS}
+    if not all(fields[k] for k in FIELDS if k!='price'):
         return None,({'message':'require all details'},400)
     try:
         start=datetime.strptime(f"{fields['date']} {fields['start_time']}","%Y-%m-%d %H:%M")
@@ -54,7 +55,7 @@ class AddEvent(Resource):
         fields,error=_validate(json_body())
         if error:
             return error
-        name,venue,date,start_time,end_time,price,total_seats=(fields[k] for k in ('name','venue','date','start_time','end_time','price','total_seats'))
+        name,venue,date,start_time,end_time,price,total_seats=(fields[k] for k in FIELDS)
 
         organizer_id=get_jwt_identity()
         event=Event(
@@ -94,7 +95,7 @@ class EditEvent(Resource):
         event,error=_own_event(event_id)
         if error:
             return error
-        name,venue,date,start_time,end_time,price,total_seats=(fields[k] for k in ('name','venue','date','start_time','end_time','price','total_seats'))
+        name,venue,date,start_time,end_time,price,total_seats=(fields[k] for k in FIELDS)
 
         old_total=event.total_seats
         event.name=name

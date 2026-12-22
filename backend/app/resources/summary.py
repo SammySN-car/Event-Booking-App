@@ -42,7 +42,8 @@ class UserSummary(Resource):
         confirmed=sum(b.status=='confirmed' for b in bookings)
         cancelled=sum(b.status=='cancelled' for b in bookings)
 
-        return {'message':'here are the reports','total_bookings':total_bookings,'confirmed':confirmed,'cancelled':cancelled},200
+        return {'message':'here are the reports','total_bookings':total_bookings,
+                'confirmed':confirmed,'cancelled':cancelled},200
 
 EXPORTS_DIR=os.path.abspath(os.path.join(os.path.dirname(__file__),'..','..','exports'))
 
@@ -65,7 +66,8 @@ def write_export(user_id):
         for b in rows:
             e=b.event
             seat=f"{b.seat.row}{b.seat.number}" if b.seat else ''
-            row=[b.ticket_id,e.name,e.venue,e.date,e.start_time,seat,e.price] if e else [b.ticket_id,'','','','',seat,'']
+            event_cols=[e.name,e.venue,e.date,e.start_time] if e else ['','','','']
+            row=[b.ticket_id,*event_cols,seat,e.price if e else '']
             out.writerow([_cell(v) for v in row+[b.status,b.booking_timestamp]])
     return path
 
@@ -86,7 +88,7 @@ class CSVDownload(Resource):
 
         if file_name != expected_file:
             return {"message": "You are not authenticated for this file"}, 403
-        
+
         file_path = os.path.join(EXPORTS_DIR, expected_file)
 
         if os.path.exists(file_path):

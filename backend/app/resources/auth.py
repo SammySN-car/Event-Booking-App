@@ -82,10 +82,10 @@ class Register(Resource):
 
         if not isinstance(email_id,str) or not EMAIL_RE.match(email_id):
             return {'message':'Enter a valid email address'},400
-        
+
         if _find_user(email_id):
             return {"message":'User already exist'},409
-        
+
         hashed_password=generate_password_hash(password)
         uses=Users(
             full_name=full_name,email_id=email_id,password=hashed_password,phone=phone,role=role
@@ -94,7 +94,7 @@ class Register(Resource):
         db.session.commit()
 
         return {'message':'registered successfully'},201
-    
+
 class Login(Resource):
     def post(self):
         data=json_body()
