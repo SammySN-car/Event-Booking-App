@@ -19,6 +19,19 @@ TOKEN_LIFETIME=datetime.timedelta(hours=int(os.getenv('JWT_EXPIRES_HOURS','24'))
 # Failed login timestamps per (client address, email). In-memory, so it resets on restart
 # and is per-process; enough to slow down password guessing against a single server.
 _login_failures={}
+# Keys are only expired when looked up again, so cap the table: an attacker cycling through
+# made-up emails would otherwise grow it without bound.
+LOGIN_TRACKED_KEYS=10000
+
+
+def _record_failure(key,attempts):
+    if key not in _login_failures and len(_login_failures)>=LOGIN_TRACKED_KEYS:
+        for stale in list(_login_failures):
+            _recent_failures(stale)
+        while len(_login_failures)>=LOGIN_TRACKED_KEYS:
+            _login_failures.pop(next(iter(_login_failures)))
+    attempts.append(time.monotonic())
+    _login_failures[key]=attempts
 
 
 def _recent_failures(key):
@@ -88,8 +101,7 @@ class Login(Resource):
 
         user=_find_user(email_id)
         if not user or not check_password_hash(user.password,password):
-            failures.append(time.monotonic())
-            _login_failures[key]=failures
+            _record_failure(key,failures)
             return {"message":'wrong details'},401
         _login_failures.pop(key,None)
 

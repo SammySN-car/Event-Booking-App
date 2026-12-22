@@ -292,3 +292,12 @@ def test_a_token_for_a_deleted_account_cannot_list_events(client):
         Users.query.filter_by(email_id='ghost@example.com').delete()
         db.session.commit()
     assert client.get('/admin/home', headers=ghost).status_code == 401
+
+
+def test_failed_login_tracking_is_bounded(client, monkeypatch):
+    monkeypatch.setattr(auth, 'LOGIN_TRACKED_KEYS', 3)
+    for i in range(10):
+        client.post('/login', json={'email_id': f'nobody{i}@example.com', 'password': 'x'})
+    assert len(auth._login_failures) <= 3
+    # The most recent offender is still tracked.
+    assert ('127.0.0.1', 'nobody9@example.com') in auth._login_failures
