@@ -184,3 +184,13 @@ def test_bookings_can_be_filtered_by_status_and_event(client):
     assert names(user, 'status=cancelled') == ['Rock']
     assert names(organizer, f"event_id={jazz['id']}") == ['Jazz Night']
     assert client.get('/user/home?status=pending', headers=user).status_code == 400
+
+
+def test_hot_lookup_columns_are_indexed():
+    from sqlalchemy import inspect
+    with app.app_context():
+        inspector = inspect(db.engine)
+        names = {table: {i['name'] for i in inspector.get_indexes(table)} for table in ('EVENT', 'SEAT', 'BOOKING')}
+    assert {'ix_event_organizer', 'ix_event_date'} <= names['EVENT']
+    assert {'ux_seat_position', 'ix_seat_event_status'} <= names['SEAT']
+    assert {'ix_booking_user', 'ix_booking_event_status'} <= names['BOOKING']

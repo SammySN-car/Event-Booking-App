@@ -25,6 +25,10 @@ from backend.models.models import Users
 
 with app.app_context():
     db.create_all()
+    # create_all skips tables that already exist, so add indexes to older databases explicitly.
+    for table in db.metadata.tables.values():
+        for index in table.indexes:
+            index.create(db.engine, checkfirst=True)
     if not Users.query.filter_by(role='organizer').first():
         adm = Users(
             full_name='ORGANIZER',
