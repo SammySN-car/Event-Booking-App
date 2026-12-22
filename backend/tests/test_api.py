@@ -282,3 +282,13 @@ def test_csv_export_neutralises_spreadsheet_formulas(client):
     name = client.get('/user/export_csv', headers=user).get_json()['file_name']
     body = client.get(f'/user/export_csv/{name}', headers=user).get_data(as_text=True)
     assert '\'=HYPERLINK' in body and "'@SUM(A1)" in body
+
+
+def test_a_token_for_a_deleted_account_cannot_list_events(client):
+    organizer = signup(client, 'org@example.com', 'organizer')
+    make_event(client, organizer)
+    ghost = signup(client, 'ghost@example.com')
+    with app.app_context():
+        Users.query.filter_by(email_id='ghost@example.com').delete()
+        db.session.commit()
+    assert client.get('/admin/home', headers=ghost).status_code == 401

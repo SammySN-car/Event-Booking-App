@@ -190,7 +190,10 @@ class ViewEvents(Resource):
     @jwt_required()
     def get(self):
         me=db.session.get(Users,int(get_jwt_identity()))
-        only_mine=me is not None and me.role=='organizer'
+        if me is None:
+            # A token outliving its account used to fall through to the unfiltered list of every
+            # organizer's events.
+            return {'message':'account not found, please log in again'},401
         conditions,params,error=_event_filters(request.args)
         if error:
             return error
@@ -198,7 +201,7 @@ class ViewEvents(Resource):
         order=request.args.get('order','asc')
         if sort not in SORTS or order not in ('asc','desc'):
             return {'message':f"sort must be one of {', '.join(SORTS)} and order asc or desc"},400
-        if only_mine:
+        if me.role=='organizer':
             conditions.append("e.organizer_id = :oid")
             params['oid']=me.id
         where=f"WHERE {' AND '.join(conditions)}" if conditions else ''
