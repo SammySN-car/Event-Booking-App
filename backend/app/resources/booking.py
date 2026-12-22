@@ -4,8 +4,19 @@ from flask_jwt_extended import jwt_required,get_jwt_identity
 from backend.utils.db import db
 from backend.models.models import Booking,Seat,Event,Users
 from backend.utils.jwt_utils import user_required
+from sqlalchemy import update
 import datetime
 import uuid
+
+
+def _event_window(event):
+    """(start, end) datetimes of the event, or (None, None) if its stored date/times do not parse."""
+    try:
+        start=datetime.datetime.strptime(f"{event.date} {event.start_time}","%Y-%m-%d %H:%M")
+        end=datetime.datetime.strptime(f"{event.date} {event.end_time}","%Y-%m-%d %H:%M")
+    except ValueError:
+        return None,None
+    return start,end
 
 class BookTicket(Resource):
     @jwt_required()
@@ -18,26 +29,29 @@ class BookTicket(Resource):
 
         if not all([event_id,seat_id]):
             return {'message':'require all details'},400
+        try:
+            event_id,seat_id=int(event_id),int(seat_id)
+        except (TypeError,ValueError):
+            return {'message':'event_id and seat_id must be integers'},400
 
         event=db.session.get(Event,event_id)
         if not event:
             return {'message':'event not found'},404
 
-        try:
-            current_dt = datetime.datetime.now()
-            event_start_dt = datetime.datetime.strptime(f"{event.date} {event.start_time}", "%Y-%m-%d %H:%M")
-            event_end_dt = datetime.datetime.strptime(f"{event.date} {event.end_time}", "%Y-%m-%d %H:%M")
-            if current_dt >= event_end_dt:
-                return {'message': 'Event ended'}, 400
-            if current_dt >= event_start_dt:
-                return {'message': 'Event already started. Tickets cannot be booked.'}, 400
-        except ValueError:
-            pass
+        start,end=_event_window(event)
+        now=datetime.datetime.now()
+        if end and now>=end:
+            return {'message': 'Event ended'}, 400
+        if start and now>=start:
+            return {'message': 'Event already started. Tickets cannot be booked.'}, 400
 
         seat=db.session.get(Seat,seat_id)
         if not seat or seat.event_id!=event.id:
             return {'message':'seat not found'},404
-        if seat.status=='B':
+        # Claim the seat with a conditional update so two simultaneous requests cannot both book it.
+        claimed=db.session.execute(update(Seat).where(Seat.id==seat.id,Seat.status=='A').values(status='B')).rowcount
+        if not claimed:
+            db.session.rollback()
             return {'message':'seat already booked'},409
 
         ticket_id='TKT-'+uuid.uuid4().hex[:8].upper()
@@ -50,7 +64,6 @@ class BookTicket(Resource):
             ticket_id=ticket_id,
             booking_timestamp=booking_timestamp
         )
-        seat.status='B'
         db.session.add(booking)
         db.session.commit()
 
@@ -69,6 +82,11 @@ class CancelBooking(Resource):
             return {'message':'booking not found'},404
         if booking.status=='cancelled':
             return {'message':'already cancelled'},409
+        # Ticket holders cannot cancel once the event has started; the organizer still can.
+        if event and caller!=str(event.organizer_id):
+            start,_=_event_window(event)
+            if start and datetime.datetime.now()>=start:
+                return {'message':'Event already started. Tickets cannot be cancelled.'},409
 
         booking.status='cancelled'
         if booking.seat:
@@ -78,6 +96,9 @@ class CancelBooking(Resource):
         return {'message':'booking cancelled successfully'},200
 
 class ViewBookings(Resource):
+    """A user's own bookings, or every booking on an organizer's events.
+    Optional query params: status=confirmed|cancelled, event_id."""
+
     @jwt_required()
     def get(self):
         user_id=int(get_jwt_identity())
@@ -89,6 +110,17 @@ class ViewBookings(Resource):
             query=Booking.query.join(Event).filter(Event.organizer_id==user_id)
         else:
             query=Booking.query.filter_by(user_id=user_id)
+
+        status=request.args.get('status')
+        if status:
+            if status not in ('confirmed','cancelled'):
+                return {'message':'status must be confirmed or cancelled'},400
+            query=query.filter(Booking.status==status)
+        event_filter=request.args.get('event_id')
+        if event_filter:
+            if not event_filter.isdigit():
+                return {'message':'event_id must be an integer'},400
+            query=query.filter(Booking.event_id==int(event_filter))
         bookings=query.order_by(Booking.id.desc()).all()
 
         all_bookings=[]

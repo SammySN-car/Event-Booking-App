@@ -131,3 +131,56 @@ def test_sold_out_events_are_hidden_by_the_available_filter(client):
     client.post(f"/user/book/{event['id']}", headers=user, json={'seat_id': event['seats'][0]['id']})
     events = client.get('/admin/home?available=1', headers=user).get_json()['all_events']
     assert [e['name'] for e in events] == ['Roomy']
+
+
+def book(client, user, event, seat_index=0):
+    return client.post(f"/user/book/{event['id']}", headers=user,
+                       json={'event_id': event['id'], 'seat_id': event['seats'][seat_index]['id']})
+
+
+def test_a_seat_cannot_be_booked_twice(client):
+    organizer = signup(client, 'org@example.com', 'organizer')
+    event = make_event(client, organizer)
+    first, second = signup(client, 'a@example.com'), signup(client, 'b@example.com')
+    assert book(client, first, event).status_code == 201
+    assert book(client, second, event).status_code == 409
+    assert client.post(f"/user/book/{event['id']}", headers=first, json={'seat_id': 'x'}).status_code == 400
+    with app.app_context():
+        assert Booking.query.count() == 1
+
+
+def test_holders_cannot_cancel_after_the_event_starts_but_organizers_can(client):
+    organizer = signup(client, 'org@example.com', 'organizer')
+    event = make_event(client, organizer)
+    holder = signup(client, 'fan@example.com')
+    book(client, holder, event, 0)
+    book(client, holder, event, 1)
+    first, second = [b['id'] for b in client.get('/user/home', headers=holder).get_json()['all_bookings']]
+    with app.app_context():
+        db.session.get(Event, event['id']).date = '2000-01-01'
+        db.session.commit()
+    res = client.put(f'/user/release/{first}', headers=holder)
+    assert res.status_code == 409 and 'started' in res.get_json()['message']
+    assert client.put(f'/user/release/{second}', headers=organizer).status_code == 200
+
+
+def test_bookings_can_be_filtered_by_status_and_event(client):
+    organizer = signup(client, 'org@example.com', 'organizer')
+    jazz = make_event(client, organizer)
+    rock = make_event(client, organizer, name='Rock')
+    user = signup(client, 'fan@example.com')
+    book(client, user, jazz)
+    book(client, user, rock)
+    rock_booking = [b for b in client.get('/user/home', headers=user).get_json()['all_bookings']
+                    if b['event_name'] == 'Rock'][0]
+    client.put(f"/user/release/{rock_booking['id']}", headers=user)
+
+    def names(headers, query):
+        res = client.get(f'/user/home?{query}', headers=headers)
+        assert res.status_code == 200
+        return [b['event_name'] for b in res.get_json()['all_bookings']]
+
+    assert names(user, 'status=confirmed') == ['Jazz Night']
+    assert names(user, 'status=cancelled') == ['Rock']
+    assert names(organizer, f"event_id={jazz['id']}") == ['Jazz Night']
+    assert client.get('/user/home?status=pending', headers=user).status_code == 400
