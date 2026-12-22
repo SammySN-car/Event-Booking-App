@@ -99,3 +99,35 @@ def test_csv_export_produces_a_file(client):
     res = client.get(f'/user/export_csv/{name}', headers=user)
     assert res.status_code == 200
     assert b'Jazz Night' in res.data
+
+
+def test_events_can_be_searched_filtered_and_sorted(client):
+    organizer = signup(client, 'org@example.com', 'organizer')
+    make_event(client, organizer, name='Jazz Night', venue='Hall A', date='2099-01-03', price=25)
+    make_event(client, organizer, name='Rock Show', venue='Arena', date='2099-01-01', price=40)
+    make_event(client, organizer, name='Old Gig', venue='Hall A', date='2000-01-01', price=10)
+    user = signup(client, 'fan@example.com')
+
+    def names(query):
+        res = client.get(f'/admin/home?{query}', headers=user)
+        assert res.status_code == 200
+        return [e['name'] for e in res.get_json()['all_events']]
+
+    assert names('') == ['Old Gig', 'Rock Show', 'Jazz Night']
+    assert names('q=hall') == ['Old Gig', 'Jazz Night']
+    assert names('q=rock') == ['Rock Show']
+    assert names('upcoming=1') == ['Rock Show', 'Jazz Night']
+    assert names('date_from=2099-01-02') == ['Jazz Night']
+    assert names('sort=price&order=desc') == ['Rock Show', 'Jazz Night', 'Old Gig']
+    assert client.get('/admin/home?date_from=tomorrow', headers=user).status_code == 400
+    assert client.get('/admin/home?sort=seats', headers=user).status_code == 400
+
+
+def test_sold_out_events_are_hidden_by_the_available_filter(client):
+    organizer = signup(client, 'org@example.com', 'organizer')
+    event = make_event(client, organizer, total_seats=1)
+    make_event(client, organizer, name='Roomy')
+    user = signup(client, 'fan@example.com')
+    client.post(f"/user/book/{event['id']}", headers=user, json={'seat_id': event['seats'][0]['id']})
+    events = client.get('/admin/home?available=1', headers=user).get_json()['all_events']
+    assert [e['name'] for e in events] == ['Roomy']

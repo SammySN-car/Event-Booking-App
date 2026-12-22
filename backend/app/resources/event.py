@@ -149,24 +149,74 @@ class DeleteEvent(Resource):
         db.session.commit()
         return {'message':'event deleted successfully'},200
 
+def _event_filters(args):
+    """SQL conditions and params for the optional /admin/home filters, or (None, None, error)."""
+    conditions,params=[],{}
+    q=(args.get('q') or '').strip()
+    if q:
+        conditions.append("(e.name LIKE :q OR e.venue LIKE :q)")
+        params['q']=f'%{q}%'
+    venue=(args.get('venue') or '').strip()
+    if venue:
+        conditions.append("e.venue = :venue")
+        params['venue']=venue
+    for key,op in (('date_from','>='),('date_to','<=')):
+        value=args.get(key)
+        if value:
+            try:
+                datetime.strptime(value,"%Y-%m-%d")
+            except ValueError:
+                return None,None,({'message':f'{key} must be YYYY-MM-DD'},400)
+            conditions.append(f"e.date {op} :{key}")
+            params[key]=value
+    if args.get('upcoming') in ('1','true'):
+        now=datetime.now()
+        conditions.append("(e.date > :today OR (e.date = :today AND e.start_time > :now_time))")
+        params['today']=now.strftime("%Y-%m-%d")
+        params['now_time']=now.strftime("%H:%M")
+    if args.get('available') in ('1','true'):
+        conditions.append("EXISTS (SELECT 1 FROM SEAT s WHERE s.event_id=e.id AND s.status='A')")
+    return conditions,params,None
+
+
+SORTS={'date':'e.date, e.start_time','price':'e.price, e.date, e.start_time','name':'e.name COLLATE NOCASE'}
+
+
 class ViewEvents(Resource):
+    """Lists events (organizers see only their own). Optional query params:
+    q (name/venue substring), venue, date_from, date_to, upcoming=1, available=1,
+    sort=date|price|name, order=asc|desc."""
+
     @jwt_required()
     def get(self):
         me=db.session.get(Users,int(get_jwt_identity()))
         only_mine=me is not None and me.role=='organizer'
-        sql=text("""
+        conditions,params,error=_event_filters(request.args)
+        if error:
+            return error
+        sort=request.args.get('sort','date')
+        order=request.args.get('order','asc')
+        if sort not in SORTS or order not in ('asc','desc'):
+            return {'message':f"sort must be one of {', '.join(SORTS)} and order asc or desc"},400
+        if only_mine:
+            conditions.append("e.organizer_id = :oid")
+            params['oid']=me.id
+        where=f"WHERE {' AND '.join(conditions)}" if conditions else ''
+        order_by=', '.join(f'{col} {order.upper()}' for col in SORTS[sort].split(', '))
+        sql=text(f"""
             SELECT e.*,
                 (SELECT COUNT(*) FROM SEAT s WHERE s.event_id=e.id AND s.status='A') AS available,
                 (SELECT COUNT(*) FROM SEAT s WHERE s.event_id=e.id AND s.status='B') AS booked
             FROM EVENT e
-            WHERE (:oid IS NULL OR e.organizer_id=:oid)
-            ORDER BY e.date, e.start_time
+            {where}
+            ORDER BY {order_by}
         """)
-        result=db.session.execute(sql,{'oid':me.id if only_mine else None})
-        full_events=[]
-        for row in result:
-            ev=dict(row._mapping)
-            seats=Seat.query.filter_by(event_id=ev['id']).order_by(Seat.row,Seat.number).all()
-            ev['seats']=[{'id':s.id,'row':s.row,'number':s.number,'status':s.status} for s in seats]
-            full_events.append(ev)
-        return {'message':'here are the details','all_events':full_events},200
+        events=[dict(row._mapping) for row in db.session.execute(sql,params)]
+        seats_by_event={ev['id']:[] for ev in events}
+        if events:
+            seats=Seat.query.filter(Seat.event_id.in_(seats_by_event)).order_by(Seat.row,Seat.number).all()
+            for s in seats:
+                seats_by_event[s.event_id].append({'id':s.id,'row':s.row,'number':s.number,'status':s.status})
+        for ev in events:
+            ev['seats']=seats_by_event[ev['id']]
+        return {'message':'here are the details','all_events':events},200
