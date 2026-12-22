@@ -1,7 +1,8 @@
+from flask import send_file
 from flask_restful import Resource
 from flask_jwt_extended import jwt_required,get_jwt_identity
 from backend.utils.db import db
-from backend.models.models import Event,Booking,Users
+from backend.models.models import Booking
 from backend.utils.jwt_utils import organizer_required
 from sqlalchemy import text
 import csv
@@ -38,8 +39,8 @@ class UserSummary(Resource):
         user_id=get_jwt_identity()
         bookings=Booking.query.filter_by(user_id=int(user_id)).all()
         total_bookings=len(bookings)
-        confirmed=len([b for b in bookings if b.status=='confirmed'])
-        cancelled=len([b for b in bookings if b.status=='cancelled'])
+        confirmed=sum(b.status=='confirmed' for b in bookings)
+        cancelled=sum(b.status=='cancelled' for b in bookings)
 
         return {'message':'here are the reports','total_bookings':total_bookings,'confirmed':confirmed,'cancelled':cancelled},200
 
@@ -66,16 +67,13 @@ class CSVExport(Resource):
     @jwt_required()
     def get(self):
         user_id = get_jwt_identity()
-        # backend/celery_tasks.py has no task, so the old code never produced a file.
-        # The export is small; write it now.
+        # Exports are small, so they are written inline rather than queued.
         write_export(user_id)
         return {'message': 'CSV export ready', 'file_name': f"user_{user_id}_export.csv"}, 202
 
 class CSVDownload(Resource):
     @jwt_required()
     def get(self, file_name):
-        import os
-        from flask import send_file
         user_id = get_jwt_identity()
         expected_file = f"user_{user_id}_export.csv"
 
@@ -86,6 +84,5 @@ class CSVDownload(Resource):
 
         if os.path.exists(file_path):
             return send_file(file_path, as_attachment=True)
-        else:
-            return {"message": "Either file has not been completed yet or you have not exported the file"}, 404
+        return {"message": "Either file has not been completed yet or you have not exported the file"}, 404
 

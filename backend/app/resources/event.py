@@ -2,7 +2,7 @@ from flask_restful import Resource
 from flask import request
 from flask_jwt_extended import jwt_required,get_jwt_identity
 from backend.utils.db import db
-from backend.models.models import Event,Seat,Booking
+from backend.models.models import Event,Seat,Booking,Users
 from backend.utils.jwt_utils import organizer_required
 from sqlalchemy import text
 from datetime import datetime
@@ -36,7 +36,7 @@ def _validate(data):
 
 def _own_event(event_id):
     """The caller's event, or (None, error response). Organizers only manage their own events."""
-    event=Event.query.get(event_id)
+    event=db.session.get(Event,event_id)
     if not event or str(event.organizer_id)!=str(get_jwt_identity()):
         return None,({'message':'event not found'},404)
     return event,None
@@ -58,7 +58,7 @@ class AddEvent(Resource):
             date=date,
             start_time=start_time,
             end_time=end_time,
-            price=price or 0,
+            price=price,
             total_seats=total_seats
         )
         db.session.add(event)
@@ -96,7 +96,7 @@ class EditEvent(Resource):
         event.date=date
         event.start_time=start_time
         event.end_time=end_time
-        event.price=price or 0
+        event.price=price
         event.total_seats=total_seats
 
         if total_seats>old_total:
@@ -140,22 +140,19 @@ class DeleteEvent(Resource):
     @jwt_required()
     @organizer_required
     def delete(self,event_id):
-        _,error=_own_event(event_id)
+        event,error=_own_event(event_id)
         if error:
             return error
-        count=Booking.query.filter_by(event_id=event_id,status='confirmed').count()
-        if count>0:
+        if Booking.query.filter_by(event_id=event_id,status='confirmed').count():
             return {'message':'Cannot delete because event has confirmed bookings'},409
-        obj=Event.query.get(event_id)
-        db.session.delete(obj)
+        db.session.delete(event)
         db.session.commit()
         return {'message':'event deleted successfully'},200
 
 class ViewEvents(Resource):
     @jwt_required()
     def get(self):
-        from backend.models.models import Users
-        me=Users.query.get(int(get_jwt_identity()))
+        me=db.session.get(Users,int(get_jwt_identity()))
         only_mine=me is not None and me.role=='organizer'
         sql=text("""
             SELECT e.*,
@@ -166,12 +163,10 @@ class ViewEvents(Resource):
             ORDER BY e.date, e.start_time
         """)
         result=db.session.execute(sql,{'oid':me.id if only_mine else None})
-        events=[dict(row._mapping) for row in result]
         full_events=[]
-        for event in events:
-            spo=Seat.query.filter_by(event_id=event['id']).order_by(Seat.row,Seat.number).all()
-            seats=[{'id':s.id,'row':s.row,'number':s.number,'status':s.status} for s in spo]
-            ev=dict(event)
-            ev['seats']=seats
+        for row in result:
+            ev=dict(row._mapping)
+            seats=Seat.query.filter_by(event_id=ev['id']).order_by(Seat.row,Seat.number).all()
+            ev['seats']=[{'id':s.id,'row':s.row,'number':s.number,'status':s.status} for s in seats]
             full_events.append(ev)
         return {'message':'here are the details','all_events':full_events},200
