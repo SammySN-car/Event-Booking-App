@@ -301,3 +301,16 @@ def test_failed_login_tracking_is_bounded(client, monkeypatch):
     assert len(auth._login_failures) <= 3
     # The most recent offender is still tracked.
     assert ('127.0.0.1', 'nobody9@example.com') in auth._login_failures
+
+
+def test_non_json_or_non_object_bodies_get_a_400_everywhere(client):
+    organizer = signup(client, 'org@example.com', 'organizer')
+    event = make_event(client, organizer)
+    user = signup(client, 'fan@example.com')
+    plain = {'data': 'nope', 'content_type': 'text/plain'}
+    assert client.post('/admin/add_lot', headers=organizer, **plain).status_code == 400
+    assert client.put(f"/admin/edit_lot/{event['id']}", headers=organizer, **plain).status_code == 400
+    assert client.post(f"/user/book/{event['id']}", headers=user, **plain).status_code == 400
+    for path in ('/register', '/login'):
+        assert client.post(path, json=['not', 'an', 'object']).status_code == 400
+    assert client.post('/admin/add_lot', headers=organizer, json=[EVENT]).status_code == 400

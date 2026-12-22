@@ -1,5 +1,6 @@
 from backend.utils.db import db
 from flask import request
+from backend.utils.http import json_body
 from flask_restful import Resource
 from werkzeug.security import generate_password_hash,check_password_hash
 from collections import deque
@@ -51,7 +52,7 @@ def _find_user(email_id):
 class Register(Resource):
     """Create an organizer or user account; email_id must be unique."""
     def post(self):
-        data=request.get_json(silent=True) or {}
+        data=json_body()
         full_name=data.get('full_name')
         email_id=data.get('email_id')
         password=data.get('password')
@@ -84,7 +85,7 @@ class Register(Resource):
     
 class Login(Resource):
     def post(self):
-        data=request.get_json(silent=True) or {}
+        data=json_body()
         email_id=data.get('email_id')
         password=data.get('password')
 

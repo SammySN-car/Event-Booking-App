@@ -1,5 +1,6 @@
 from flask_restful import Resource
 from flask import request
+from backend.utils.http import json_body
 from flask_jwt_extended import jwt_required,get_jwt_identity
 from backend.utils.db import db
 from backend.models.models import Booking,Seat,Event,Users
@@ -23,7 +24,7 @@ class BookTicket(Resource):
     @user_required
     def post(self, lot_id):
         user_id=get_jwt_identity()
-        data=request.get_json() or {}
+        data=json_body()
         event_id=data.get('event_id') or lot_id
         seat_id=data.get('seat_id')
 

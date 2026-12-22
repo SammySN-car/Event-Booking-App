@@ -1,5 +1,6 @@
 from flask_restful import Resource
 from flask import request
+from backend.utils.http import json_body
 from flask_jwt_extended import jwt_required,get_jwt_identity
 from backend.utils.db import db
 from backend.models.models import Event,Seat,Booking,Users
@@ -50,7 +51,7 @@ class AddEvent(Resource):
     @jwt_required()
     @organizer_required
     def post(self):
-        fields,error=_validate(request.get_json() or {})
+        fields,error=_validate(json_body())
         if error:
             return error
         name,venue,date,start_time,end_time,price,total_seats=(fields[k] for k in ('name','venue','date','start_time','end_time','price','total_seats'))
@@ -87,7 +88,7 @@ class EditEvent(Resource):
     @jwt_required()
     @organizer_required
     def put(self,event_id):
-        fields,error=_validate(request.get_json() or {})
+        fields,error=_validate(json_body())
         if error:
             return error
         event,error=_own_event(event_id)
