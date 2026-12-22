@@ -218,3 +218,23 @@ def test_repeated_failed_logins_are_rate_limited(client):
     assert blocked.status_code == 429 and int(blocked.headers['Retry-After']) > 0
     # Other accounts are unaffected.
     signup(client, 'other@example.com')
+
+
+def test_emails_are_matched_case_insensitively(client):
+    signup(client, 'fan@example.com')
+    dup = client.post('/register', json={'full_name': 'Fan', 'email_id': 'Fan@Example.com',
+                                         'password': 'pw', 'role': 'user'})
+    assert dup.status_code == 409
+    assert client.post('/login', json={'email_id': ' FAN@example.com', 'password': 'pw'}).status_code == 200
+    # The seeded organizer is stored upper-case and must still be able to log in in lower case.
+    seeded = client.post('/login', json={'email_id': 'organizer@gmail.com', 'password': 'organizer'})
+    assert seeded.status_code == 200
+
+
+def test_non_text_credentials_are_rejected_not_crashed(client):
+    res = client.post('/register', json={'full_name': 'x', 'email_id': 'x@example.com', 'password': 1234,
+                                         'role': 'user'})
+    assert res.status_code == 400
+    signup(client, 'fan@example.com')
+    assert client.post('/login', json={'email_id': 'fan@example.com', 'password': 1234}).status_code == 400
+    assert client.post('/login', json={'email_id': ['fan@example.com'], 'password': 'pw'}).status_code == 400

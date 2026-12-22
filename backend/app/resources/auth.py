@@ -8,6 +8,7 @@ import os
 import re
 import time
 from flask_jwt_extended import create_access_token
+from sqlalchemy import func
 from backend.models.models import Users
 
 EMAIL_RE=re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
@@ -29,6 +30,11 @@ def _recent_failures(key):
         _login_failures.pop(key,None)
     return attempts
 
+
+def _find_user(email_id):
+    """Look an account up by email, ignoring case (older rows may be stored in mixed case)."""
+    return Users.query.filter(func.lower(Users.email_id)==email_id.strip().lower()).first()
+
 class Register(Resource):
     """Create an organizer or user account; email_id must be unique."""
     def post(self):
@@ -41,15 +47,17 @@ class Register(Resource):
 
         if not all([full_name,email_id,password,role]):
             return {'message':'Require all details'},400
-        
+        if not all(isinstance(v,str) for v in (full_name,email_id,password)):
+            return {'message':'full_name, email_id and password must be text'},400
+        email_id=email_id.strip().lower()
+
         if role not in ['organizer','user']:
             return {'message':'Role must be organizer or user'},400
 
         if not isinstance(email_id,str) or not EMAIL_RE.match(email_id):
             return {'message':'Enter a valid email address'},400
         
-        userd=Users.query.filter_by(email_id=email_id).first()
-        if userd:
+        if _find_user(email_id):
             return {"message":'User already exist'},409
         
         hashed_password=generate_password_hash(password)
@@ -69,14 +77,16 @@ class Login(Resource):
 
         if not all([email_id,password]):
             return {'message':'require all details'},400
+        if not isinstance(email_id,str) or not isinstance(password,str):
+            return {'message':'email_id and password must be text'},400
 
-        key=(request.remote_addr,str(email_id).lower())
+        key=(request.remote_addr,email_id.strip().lower())
         failures=_recent_failures(key)
         if len(failures)>=LOGIN_MAX_FAILURES:
             retry_after=int(failures[0]+LOGIN_WINDOW_SECONDS-time.monotonic())+1
             return {'message':'Too many failed attempts. Try again later.'},429,{'Retry-After':str(retry_after)}
 
-        user=Users.query.filter_by(email_id=email_id).first()
+        user=_find_user(email_id)
         if not user or not check_password_hash(user.password,password):
             failures.append(time.monotonic())
             _login_failures[key]=failures
