@@ -22,7 +22,7 @@ A premium full-stack web application designed for browsing, booking, and managin
 
 ### 4. Background Jobs & Analytics
 *   **Organizers Dashboard**: Track real-time sales and bookings count.
-*   **CSV Exports**: User-triggered background job that compiles order history to CSV and lets users download it.
+*   **CSV Exports**: Users export their booking history to CSV and download it (written inline; exports are small).
 
 ---
 
@@ -70,20 +70,21 @@ A premium full-stack web application designed for browsing, booking, and managin
 ## API Documentation
 
 ### Authentication
-*   `POST /register` - Registers a new user (role: 'organizer' or 'user').
-*   `POST /login` - Log in and receive a JWT access token, user role, and ID.
+*   `GET /health` - Liveness check (no token); also confirms the database responds.
+*   `POST /register` - Registers a new user (role: 'organizer' or 'user'; email must be valid).
+*   `POST /login` - Log in and receive a JWT access token, user role, and ID. After `LOGIN_MAX_FAILURES` failed attempts for one email from one address within `LOGIN_WINDOW_SECONDS`, further attempts get `429`.
 
 ### Organizer Event & Seat Controls
-*   `GET /admin/home` - Retrieve all events with real-time seat states.
+*   `GET /admin/home` - Retrieve events with real-time seat states (organizers see only their own). Optional query params: `q` (name/venue search), `venue`, `date_from`, `date_to` (YYYY-MM-DD), `upcoming=1`, `available=1` (hide sold-out), `sort=date|price|name`, `order=asc|desc`.
 *   `POST /admin/add_lot` - Create a new event.
 *   `PUT /admin/edit_lot/<id>` - Modify event details.
 *   `DELETE /admin/delete_lot/<id>` - Remove event (only if 0 bookings exist).
 
 ### User Bookings & Actions
 *   `POST /user/book/<id>` - Confirm a booking for a specific event and seat.
-*   `PUT /user/release/<id>` - Cancel an existing booking.
-*   `GET /user/home` - Retrieve user's booking history.
-*   `GET /user/export_csv` - Trigger Celery job for exporting CSV.
+*   `PUT /user/release/<id>` - Cancel an existing booking. Ticket holders can cancel only before the event starts; the event's organizer can cancel any time.
+*   `GET /user/home` - Booking history (organizers: all bookings on their events). Optional `status=confirmed|cancelled` and `event_id`.
+*   `GET /user/export_csv` - Write the caller's booking history to CSV.
 *   `GET /user/export_csv/<file_name>` - Download completed CSV export.
 
 ---
@@ -95,7 +96,20 @@ pip install pytest
 python -m pytest backend/tests
 ```
 
-The tests use a throwaway SQLite file (`EVENT_DB_PATH`). They cover event ownership, seat validation, who may cancel, seat-count limits and the CSV export.
+The tests use a throwaway SQLite file (`EVENT_DB_PATH`). They cover event ownership, seat validation, double booking, who may cancel and when, seat-count limits, event search/filters, booking filters, login rate limiting, `/health` and the CSV export.
+
+## Configuration
+
+Environment variables (see `backend/.env.example`; the app reads them from the environment, it does not load `.env` itself):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `JWT_SECRET_KEY` | `dev-only-change-me` | Token signing key; set a long random value outside local use |
+| `JWT_EXPIRES_HOURS` | `24` | Access token lifetime |
+| `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allowed frontend origins |
+| `EVENT_DB_PATH` | `backend/data/event.db` | SQLite file |
+| `SEED_ORGANIZER_EMAIL` / `SEED_ORGANIZER_PASSWORD` | `ORGANIZER@gmail.com` / `organizer` | Organizer account created when none exists |
+| `LOGIN_MAX_FAILURES` / `LOGIN_WINDOW_SECONDS` | `5` / `900` | Failed-login limit |
 
 ## Interface
 
