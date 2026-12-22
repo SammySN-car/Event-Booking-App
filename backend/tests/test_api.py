@@ -9,11 +9,13 @@ os.environ['EVENT_DB_PATH'] = os.path.join(tempfile.mkdtemp(), 'test.db')
 from backend.run import app  # noqa: E402  (needs the env var first)
 from backend.models.models import Booking, Event, Seat, Users  # noqa: E402
 from backend.utils.db import db  # noqa: E402
+from backend.app.resources import auth  # noqa: E402
 
 
 @pytest.fixture()
 def client():
     app.config['TESTING'] = True
+    auth._login_failures.clear()
     with app.app_context():
         for model in (Booking, Seat, Event):
             model.query.delete()
@@ -194,3 +196,25 @@ def test_hot_lookup_columns_are_indexed():
     assert {'ix_event_organizer', 'ix_event_date'} <= names['EVENT']
     assert {'ux_seat_position', 'ix_seat_event_status'} <= names['SEAT']
     assert {'ix_booking_user', 'ix_booking_event_status'} <= names['BOOKING']
+
+
+def test_health_reports_ok_without_a_token(client):
+    res = client.get('/health')
+    assert res.status_code == 200 and res.get_json() == {'status': 'ok', 'database': 'ok'}
+
+
+def test_register_rejects_bad_email_and_non_json_body(client):
+    res = client.post('/register', json={'full_name': 'x', 'email_id': 'not-an-email', 'password': 'pw', 'role': 'user'})
+    assert res.status_code == 400
+    assert client.post('/register', data='nope', content_type='text/plain').status_code == 400
+    assert client.post('/login', data='nope', content_type='text/plain').status_code == 400
+
+
+def test_repeated_failed_logins_are_rate_limited(client):
+    signup(client, 'fan@example.com')
+    for _ in range(auth.LOGIN_MAX_FAILURES):
+        assert client.post('/login', json={'email_id': 'fan@example.com', 'password': 'bad'}).status_code == 401
+    blocked = client.post('/login', json={'email_id': 'fan@example.com', 'password': 'pw'})
+    assert blocked.status_code == 429 and int(blocked.headers['Retry-After']) > 0
+    # Other accounts are unaffected.
+    signup(client, 'other@example.com')

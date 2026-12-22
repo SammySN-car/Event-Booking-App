@@ -7,7 +7,8 @@ import os
 from werkzeug.security import generate_password_hash
 
 app = Flask(__name__)
-CORS(app, resources={r"/*": {"origins": "http://localhost:5173"}}, supports_credentials=True)
+cors_origins = [o.strip() for o in os.getenv('CORS_ORIGINS', 'http://localhost:5173').split(',') if o.strip()]
+CORS(app, resources={r"/*": {"origins": cors_origins}}, supports_credentials=True)
 
 app.config['JWT_SECRET_KEY'] = os.getenv('JWT_SECRET_KEY', 'dev-only-change-me')
 app.config['JWT_TOKEN_LOCATION'] = ['headers']
@@ -32,8 +33,8 @@ with app.app_context():
     if not Users.query.filter_by(role='organizer').first():
         adm = Users(
             full_name='ORGANIZER',
-            email_id="ORGANIZER@gmail.com",
-            password=generate_password_hash('organizer'),
+            email_id=os.getenv('SEED_ORGANIZER_EMAIL', 'ORGANIZER@gmail.com'),
+            password=generate_password_hash(os.getenv('SEED_ORGANIZER_PASSWORD', 'organizer')),
             phone='0000000000',
             role='organizer'
         )
@@ -42,12 +43,14 @@ with app.app_context():
         print("Organizer account created")
 
 from backend.app.resources.auth import Register, Login
+from backend.app.resources.health import Health
 from backend.app.resources.event import AddEvent, EditEvent, DeleteEvent, ViewEvents
 from backend.app.resources.booking import BookTicket, CancelBooking, ViewBookings
 from backend.app.resources.summary import OrganizerSummary, UserSummary, CSVExport, CSVDownload
 
 api = Api(app)
 
+api.add_resource(Health, '/health')
 api.add_resource(Register, '/register')
 api.add_resource(Login, '/login')
 # Route names (lot, reservation) are historical; the frontend depends on them.

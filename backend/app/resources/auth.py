@@ -2,14 +2,37 @@ from backend.utils.db import db
 from flask import request
 from flask_restful import Resource
 from werkzeug.security import generate_password_hash,check_password_hash
+from collections import deque
 import datetime
+import os
+import re
+import time
 from flask_jwt_extended import create_access_token
 from backend.models.models import Users
+
+EMAIL_RE=re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+LOGIN_MAX_FAILURES=int(os.getenv('LOGIN_MAX_FAILURES','5'))
+LOGIN_WINDOW_SECONDS=int(os.getenv('LOGIN_WINDOW_SECONDS','900'))
+TOKEN_LIFETIME=datetime.timedelta(hours=int(os.getenv('JWT_EXPIRES_HOURS','24')))
+
+# Failed login timestamps per (client address, email). In-memory, so it resets on restart
+# and is per-process; enough to slow down password guessing against a single server.
+_login_failures={}
+
+
+def _recent_failures(key):
+    attempts=_login_failures.get(key,deque())
+    cutoff=time.monotonic()-LOGIN_WINDOW_SECONDS
+    while attempts and attempts[0]<cutoff:
+        attempts.popleft()
+    if not attempts:
+        _login_failures.pop(key,None)
+    return attempts
 
 class Register(Resource):
     """Create an organizer or user account; email_id must be unique."""
     def post(self):
-        data=request.get_json()
+        data=request.get_json(silent=True) or {}
         full_name=data.get('full_name')
         email_id=data.get('email_id')
         password=data.get('password')
@@ -21,6 +44,9 @@ class Register(Resource):
         
         if role not in ['organizer','user']:
             return {'message':'Role must be organizer or user'},400
+
+        if not isinstance(email_id,str) or not EMAIL_RE.match(email_id):
+            return {'message':'Enter a valid email address'},400
         
         userd=Users.query.filter_by(email_id=email_id).first()
         if userd:
@@ -37,20 +63,26 @@ class Register(Resource):
     
 class Login(Resource):
     def post(self):
-        data=request.get_json()
+        data=request.get_json(silent=True) or {}
         email_id=data.get('email_id')
         password=data.get('password')
 
         if not all([email_id,password]):
             return {'message':'require all details'},400
-        
+
+        key=(request.remote_addr,str(email_id).lower())
+        failures=_recent_failures(key)
+        if len(failures)>=LOGIN_MAX_FAILURES:
+            retry_after=int(failures[0]+LOGIN_WINDOW_SECONDS-time.monotonic())+1
+            return {'message':'Too many failed attempts. Try again later.'},429,{'Retry-After':str(retry_after)}
+
         user=Users.query.filter_by(email_id=email_id).first()
-        if not user:
+        if not user or not check_password_hash(user.password,password):
+            failures.append(time.monotonic())
+            _login_failures[key]=failures
             return {"message":'wrong details'},401
-        
-        if not check_password_hash(user.password,password):
-            return {"message":'wrong details'},401
-        
-        access_token=create_access_token(identity=str(user.id),expires_delta=datetime.timedelta(days=1))
-        
+        _login_failures.pop(key,None)
+
+        access_token=create_access_token(identity=str(user.id),expires_delta=TOKEN_LIFETIME)
+
         return {'message':'logged in','token':access_token,'role':user.role,'id':user.id},200
