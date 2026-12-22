@@ -24,6 +24,8 @@ class Event(db.Model):
     price=db.Column(db.Integer,nullable=False,default=0)
     total_seats=db.Column(db.Integer,nullable=False)
 
+    __table_args__=(db.Index('ix_event_organizer','organizer_id'),db.Index('ix_event_date','date','start_time'))
+
     seats=db.relationship('Seat',backref='event',cascade='all,delete')
     bookings=db.relationship('Booking',backref='event',cascade='all,delete')
 
@@ -35,6 +37,11 @@ class Seat(db.Model):
     number=db.Column(db.Integer,nullable=False)
     status=db.Column(db.String,db.CheckConstraint("status in ('A','B')"),nullable=False,default='A')
 
+    __table_args__=(
+        db.Index('ux_seat_position','event_id','row','number',unique=True),
+        db.Index('ix_seat_event_status','event_id','status'),
+    )
+
     bookings=db.relationship('Booking',backref='seat',cascade='all,delete')
 
 class Booking(db.Model):
@@ -45,4 +52,7 @@ class Booking(db.Model):
     seat_id=db.Column(db.Integer,db.ForeignKey('SEAT.id',ondelete='CASCADE'),nullable=False)
     ticket_id=db.Column(db.String,unique=True,nullable=False)
     booking_timestamp=db.Column(db.String,nullable=False)
-    status=db.Column(db.String,db.CheckConstraint("status in ('confirmed','cancelled')"),nullable=False,default='confirmed')
+    status=db.Column(db.String,db.CheckConstraint("status in ('confirmed','cancelled')"),
+                     nullable=False,default='confirmed')
+
+    __table_args__=(db.Index('ix_booking_user','user_id'),db.Index('ix_booking_event_status','event_id','status'))

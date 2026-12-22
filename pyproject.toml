@@ -1,0 +1,14 @@
+[tool.ruff]
+line-length = 120
+src = ["."]
+extend-exclude = ["frontend"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# run.py builds the app before importing the resources that need it; tests set env vars first.
+"backend/run.py" = ["E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]

@@ -1,5 +1,7 @@
 # Event Ticket Booking System
 
+[![CI](https://github.com/SammySN-car/Event-Booking-App/actions/workflows/ci.yml/badge.svg)](https://github.com/SammySN-car/Event-Booking-App/actions/workflows/ci.yml)
+
 A premium full-stack web application designed for browsing, booking, and managing ticket sales for events. Organizers publish events with a seating plan; members pick a seat in a drawn auditorium and keep their tickets as stubs.
 
 ---
@@ -14,15 +16,15 @@ A premium full-stack web application designed for browsing, booking, and managin
 ### 2. Event & Seating Grid Management (Organizer)
 *   **CRUD Operations**: Full create, edit, and delete support for events (name, venue, date, start_time, end_time, price, capacity).
 *   **Automated Seat Generation**: Automatically creates seat maps (Rows A-Z, 10 seats per row) when publishing events.
-*   **Seat Alteration Restrictions**: Prevents editing event details or seat maps if active bookings are confirmed.
+*   **Seat Alteration Restrictions**: An event can only shrink by seats that have never been booked (removed from the back of the hall), so booking history is never lost; an event with confirmed bookings cannot be deleted.
 
 ### 3. Interactive Seat Booking (User)
 *   **Seating plan**: the hall is drawn from the back, rows arcing around the stage with an aisle after seat 5; free, picked (gold) and taken (dark) seats are distinct.
 *   **Booking Validation**: Restricts booking once an event's date and start time are reached. Displays "Ended" dynamically if the end time is passed.
 
-### 4. Background Jobs & Analytics
+### 4. Analytics & Exports
 *   **Organizers Dashboard**: Track real-time sales and bookings count.
-*   **CSV Exports**: User-triggered background job that compiles order history to CSV and lets users download it.
+*   **CSV Exports**: Users export their booking history to CSV and download it (written inline; exports are small).
 
 ---
 
@@ -36,15 +38,12 @@ A premium full-stack web application designed for browsing, booking, and managin
 ## Installation & Setup
 
 ### 1. Backend Setup
-1.  Navigate to the backend directory:
+From the repository root (the code imports itself as the `backend` package):
+1.  Install Python dependencies:
     ```bash
-    cd backend
+    pip install -r backend/requirements.txt
     ```
-2.  Install Python dependencies:
-    ```bash
-    pip install -r requirements.txt
-    ```
-3.  Start the Flask server:
+2.  Start the Flask server:
     ```bash
     python -m backend.run
     ```
@@ -70,32 +69,51 @@ A premium full-stack web application designed for browsing, booking, and managin
 ## API Documentation
 
 ### Authentication
-*   `POST /register` - Registers a new user (role: 'organizer' or 'user').
-*   `POST /login` - Log in and receive a JWT access token, user role, and ID.
+*   `GET /health` - Liveness check (no token); also confirms the database responds.
+*   `POST /register` - Registers a new user (role: 'organizer' or 'user'; email must be valid and is matched case-insensitively).
+*   `POST /login` - Log in and receive a JWT access token, user role, and ID. After `LOGIN_MAX_FAILURES` failed attempts for one email from one address within `LOGIN_WINDOW_SECONDS`, further attempts get `429`.
 
 ### Organizer Event & Seat Controls
-*   `GET /admin/home` - Retrieve all events with real-time seat states.
-*   `POST /admin/add_lot` - Create a new event.
+*   `GET /admin/home` - Retrieve events with real-time seat states (organizers see only their own). Optional query params: `q` (name/venue search), `venue`, `date_from`, `date_to` (YYYY-MM-DD), `upcoming=1`, `available=1` (hide sold-out), `sort=date|price|name`, `order=asc|desc`.
+*   `POST /admin/add_lot` - Create a new event (`date` YYYY-MM-DD, times HH:MM; stored zero-padded).
 *   `PUT /admin/edit_lot/<id>` - Modify event details.
-*   `DELETE /admin/delete_lot/<id>` - Remove event (only if 0 bookings exist).
+*   `DELETE /admin/delete_lot/<id>` - Remove event (only if it has no confirmed bookings).
 
 ### User Bookings & Actions
 *   `POST /user/book/<id>` - Confirm a booking for a specific event and seat.
-*   `PUT /user/release/<id>` - Cancel an existing booking.
-*   `GET /user/home` - Retrieve user's booking history.
-*   `GET /user/export_csv` - Trigger Celery job for exporting CSV.
+*   `PUT /user/release/<id>` - Cancel an existing booking. Ticket holders can cancel only before the event starts; the event's organizer can cancel any time.
+*   `GET /user/home` - Booking history (organizers: all bookings on their events). Optional `status=confirmed|cancelled` and `event_id`.
+*   `GET /user/export_csv` - Write the caller's booking history to CSV (cells that a spreadsheet would run as formulas are prefixed with `'`).
 *   `GET /user/export_csv/<file_name>` - Download completed CSV export.
 
 ---
 
 ## Tests
 
+Run from the repository root:
+
 ```bash
-pip install pytest
-python -m pytest backend/tests
+pip install -r backend/requirements-dev.txt
+python -m pytest
+ruff check backend
 ```
 
-The tests use a throwaway SQLite file (`EVENT_DB_PATH`). They cover event ownership, seat validation, who may cancel, seat-count limits and the CSV export.
+CI (`.github/workflows/ci.yml`) runs the backend lint and tests on Python 3.13 and builds the frontend on every push and pull request; it needs no secrets.
+
+The tests use a throwaway SQLite file (`EVENT_DB_PATH`). They cover event ownership, seat validation, double booking, who may cancel and when, seat-count limits, date/time normalisation, shrinking events without losing booking history, event search/filters, booking filters, case-insensitive emails, malformed request bodies, login rate limiting, `/health` and the CSV export.
+
+## Configuration
+
+Environment variables (see `backend/.env.example`; the app reads them from the environment, it does not load `.env` itself; blank or invalid values fall back to the default):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `JWT_SECRET_KEY` | a fixed development key | Token signing key; set a long random value outside local use |
+| `JWT_EXPIRES_HOURS` | `24` | Access token lifetime |
+| `CORS_ORIGINS` | `http://localhost:5173` | Comma-separated allowed frontend origins |
+| `EVENT_DB_PATH` | `backend/data/event.db` | SQLite file |
+| `SEED_ORGANIZER_EMAIL` / `SEED_ORGANIZER_PASSWORD` | `ORGANIZER@gmail.com` / `organizer` | Organizer account created when none exists |
+| `LOGIN_MAX_FAILURES` / `LOGIN_WINDOW_SECONDS` | `5` / `900` | Failed-login limit |
 
 ## Interface
 

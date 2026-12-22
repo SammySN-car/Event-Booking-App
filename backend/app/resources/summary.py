@@ -1,7 +1,8 @@
+from flask import send_file
 from flask_restful import Resource
 from flask_jwt_extended import jwt_required,get_jwt_identity
 from backend.utils.db import db
-from backend.models.models import Event,Booking,Users
+from backend.models.models import Booking
 from backend.utils.jwt_utils import organizer_required
 from sqlalchemy import text
 import csv
@@ -38,12 +39,20 @@ class UserSummary(Resource):
         user_id=get_jwt_identity()
         bookings=Booking.query.filter_by(user_id=int(user_id)).all()
         total_bookings=len(bookings)
-        confirmed=len([b for b in bookings if b.status=='confirmed'])
-        cancelled=len([b for b in bookings if b.status=='cancelled'])
+        confirmed=sum(b.status=='confirmed' for b in bookings)
+        cancelled=sum(b.status=='cancelled' for b in bookings)
 
-        return {'message':'here are the reports','total_bookings':total_bookings,'confirmed':confirmed,'cancelled':cancelled},200
+        return {'message':'here are the reports','total_bookings':total_bookings,
+                'confirmed':confirmed,'cancelled':cancelled},200
 
 EXPORTS_DIR=os.path.abspath(os.path.join(os.path.dirname(__file__),'..','..','exports'))
+
+
+def _cell(value):
+    """Neutralise text a spreadsheet would run as a formula (event names and venues are organizer input)."""
+    if isinstance(value,str) and value.startswith(('=','+','-','@','\t','\r')):
+        return "'"+value
+    return value
 
 
 def write_export(user_id):
@@ -56,9 +65,10 @@ def write_export(user_id):
         out.writerow(['ticket_id','event','venue','date','start_time','seat','price','status','booked_at'])
         for b in rows:
             e=b.event
-            out.writerow([b.ticket_id,e.name if e else '',e.venue if e else '',e.date if e else '',
-                          e.start_time if e else '',f"{b.seat.row}{b.seat.number}" if b.seat else '',
-                          e.price if e else '',b.status,b.booking_timestamp])
+            seat=f"{b.seat.row}{b.seat.number}" if b.seat else ''
+            event_cols=[e.name,e.venue,e.date,e.start_time] if e else ['','','','']
+            row=[b.ticket_id,*event_cols,seat,e.price if e else '']
+            out.writerow([_cell(v) for v in row+[b.status,b.booking_timestamp]])
     return path
 
 
@@ -66,26 +76,22 @@ class CSVExport(Resource):
     @jwt_required()
     def get(self):
         user_id = get_jwt_identity()
-        # backend/celery_tasks.py has no task, so the old code never produced a file.
-        # The export is small; write it now.
+        # Exports are small, so they are written inline rather than queued.
         write_export(user_id)
         return {'message': 'CSV export ready', 'file_name': f"user_{user_id}_export.csv"}, 202
 
 class CSVDownload(Resource):
     @jwt_required()
     def get(self, file_name):
-        import os
-        from flask import send_file
         user_id = get_jwt_identity()
         expected_file = f"user_{user_id}_export.csv"
 
         if file_name != expected_file:
             return {"message": "You are not authenticated for this file"}, 403
-        
+
         file_path = os.path.join(EXPORTS_DIR, expected_file)
 
         if os.path.exists(file_path):
             return send_file(file_path, as_attachment=True)
-        else:
-            return {"message": "Either file has not been completed yet or you have not exported the file"}, 404
+        return {"message": "Either file has not been completed yet or you have not exported the file"}, 404
 

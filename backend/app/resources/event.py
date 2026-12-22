@@ -1,8 +1,9 @@
 from flask_restful import Resource
 from flask import request
+from backend.utils.http import json_body
 from flask_jwt_extended import jwt_required,get_jwt_identity
 from backend.utils.db import db
-from backend.models.models import Event,Seat,Booking
+from backend.models.models import Event,Seat,Booking,Users
 from backend.utils.jwt_utils import organizer_required
 from sqlalchemy import text
 from datetime import datetime
@@ -10,20 +11,26 @@ from datetime import datetime
 ROWS='ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 SEATS_PER_ROW=10
 MAX_SEATS=len(ROWS)*SEATS_PER_ROW
+FIELDS=('name','venue','date','start_time','end_time','price','total_seats')
 
 
 def _validate(data):
     """Clean event fields, or (None, error response)."""
-    fields={k:data.get(k) for k in ('name','venue','date','start_time','end_time','price','total_seats')}
-    if not all([fields['name'],fields['venue'],fields['date'],fields['start_time'],fields['end_time'],fields['total_seats']]):
+    fields={k:data.get(k) for k in FIELDS}
+    if not all(fields[k] for k in FIELDS if k!='price'):
         return None,({'message':'require all details'},400)
     try:
-        datetime.strptime(f"{fields['date']} {fields['start_time']}","%Y-%m-%d %H:%M")
-        datetime.strptime(fields['end_time'],"%H:%M")
+        start=datetime.strptime(f"{fields['date']} {fields['start_time']}","%Y-%m-%d %H:%M")
+        end=datetime.strptime(fields['end_time'],"%H:%M")
         fields['total_seats']=int(fields['total_seats'])
         fields['price']=int(fields['price'] or 0)
     except (TypeError,ValueError):
         return None,({'message':'Check the date, times, price and seat count'},400)
+    # strptime accepts "2099-1-5" and "9:30"; store zero-padded values because the list filters,
+    # sorting and the start/end check below compare these columns as strings.
+    fields['date']=start.strftime("%Y-%m-%d")
+    fields['start_time']=start.strftime("%H:%M")
+    fields['end_time']=end.strftime("%H:%M")
     if fields['start_time']>=fields['end_time']:
         return None,({'message':'Start time must be before end time'},400)
     # Seats are laid out as rows A-Z of ten; more than that used to be dropped silently.
@@ -36,7 +43,7 @@ def _validate(data):
 
 def _own_event(event_id):
     """The caller's event, or (None, error response). Organizers only manage their own events."""
-    event=Event.query.get(event_id)
+    event=db.session.get(Event,event_id)
     if not event or str(event.organizer_id)!=str(get_jwt_identity()):
         return None,({'message':'event not found'},404)
     return event,None
@@ -45,10 +52,10 @@ class AddEvent(Resource):
     @jwt_required()
     @organizer_required
     def post(self):
-        fields,error=_validate(request.get_json() or {})
+        fields,error=_validate(json_body())
         if error:
             return error
-        name,venue,date,start_time,end_time,price,total_seats=(fields[k] for k in ('name','venue','date','start_time','end_time','price','total_seats'))
+        name,venue,date,start_time,end_time,price,total_seats=(fields[k] for k in FIELDS)
 
         organizer_id=get_jwt_identity()
         event=Event(
@@ -58,7 +65,7 @@ class AddEvent(Resource):
             date=date,
             start_time=start_time,
             end_time=end_time,
-            price=price or 0,
+            price=price,
             total_seats=total_seats
         )
         db.session.add(event)
@@ -82,13 +89,13 @@ class EditEvent(Resource):
     @jwt_required()
     @organizer_required
     def put(self,event_id):
-        fields,error=_validate(request.get_json() or {})
+        fields,error=_validate(json_body())
         if error:
             return error
         event,error=_own_event(event_id)
         if error:
             return error
-        name,venue,date,start_time,end_time,price,total_seats=(fields[k] for k in ('name','venue','date','start_time','end_time','price','total_seats'))
+        name,venue,date,start_time,end_time,price,total_seats=(fields[k] for k in FIELDS)
 
         old_total=event.total_seats
         event.name=name
@@ -96,33 +103,28 @@ class EditEvent(Resource):
         event.date=date
         event.start_time=start_time
         event.end_time=end_time
-        event.price=price or 0
+        event.price=price
         event.total_seats=total_seats
 
         if total_seats>old_total:
-            existing=Seat.query.filter_by(event_id=event_id).count()
-            count=existing
-            for r in ROWS:
-                for n in range(1,SEATS_PER_ROW+1):
-                    if count>=total_seats:
-                        break
-                    exists=Seat.query.filter_by(event_id=event_id,row=r,number=n).first()
-                    if not exists:
-                        seat=Seat(event_id=event_id,row=r,number=n)
-                        db.session.add(seat)
-                        count+=1
-                if count>=total_seats:
-                    break
+            taken={(row,number) for row,number in db.session.query(Seat.row,Seat.number).filter_by(event_id=event_id)}
+            free=((r,n) for r in ROWS for n in range(1,SEATS_PER_ROW+1) if (r,n) not in taken)
+            for _ in range(total_seats-len(taken)):
+                r,n=next(free)
+                db.session.add(Seat(event_id=event_id,row=r,number=n))
         elif total_seats<old_total:
-            available=Seat.query.filter_by(event_id=event_id,status='A').count()
             to_remove=old_total-total_seats
-            if to_remove<=available:
-                # Remove from the back of the hall so the remaining seats stay in contiguous rows.
-                seats_to_del=Seat.query.filter_by(event_id=event_id,status='A').order_by(Seat.row.desc(),Seat.number.desc()).limit(to_remove).all()
-                for s in seats_to_del:
-                    db.session.delete(s)
-            else:
+            # Deleting a seat cascades to its bookings, so a seat that was booked and later cancelled
+            # would take that cancelled booking out of the holder's history. Only remove seats that
+            # have never been booked, starting from the back of the hall.
+            never_booked=~Seat.bookings.any()
+            seats_to_del=(Seat.query.filter(Seat.event_id==event_id,Seat.status=='A',never_booked)
+                          .order_by(Seat.row.desc(),Seat.number.desc()).limit(to_remove).all())
+            if len(seats_to_del)<to_remove:
+                db.session.rollback()
                 return {'message':'Free up seats first to reduce'},409
+            for s in seats_to_del:
+                db.session.delete(s)
 
         db.session.commit()
         return {'message':'event updated successfully'},200
@@ -140,38 +142,86 @@ class DeleteEvent(Resource):
     @jwt_required()
     @organizer_required
     def delete(self,event_id):
-        _,error=_own_event(event_id)
+        event,error=_own_event(event_id)
         if error:
             return error
-        count=Booking.query.filter_by(event_id=event_id,status='confirmed').count()
-        if count>0:
+        if Booking.query.filter_by(event_id=event_id,status='confirmed').count():
             return {'message':'Cannot delete because event has confirmed bookings'},409
-        obj=Event.query.get(event_id)
-        db.session.delete(obj)
+        db.session.delete(event)
         db.session.commit()
         return {'message':'event deleted successfully'},200
 
+def _event_filters(args):
+    """SQL conditions and params for the optional /admin/home filters, or (None, None, error)."""
+    conditions,params=[],{}
+    q=(args.get('q') or '').strip()
+    if q:
+        conditions.append("(e.name LIKE :q OR e.venue LIKE :q)")
+        params['q']=f'%{q}%'
+    venue=(args.get('venue') or '').strip()
+    if venue:
+        conditions.append("e.venue = :venue")
+        params['venue']=venue
+    for key,op in (('date_from','>='),('date_to','<=')):
+        value=args.get(key)
+        if value:
+            try:
+                datetime.strptime(value,"%Y-%m-%d")
+            except ValueError:
+                return None,None,({'message':f'{key} must be YYYY-MM-DD'},400)
+            conditions.append(f"e.date {op} :{key}")
+            params[key]=value
+    if args.get('upcoming') in ('1','true'):
+        now=datetime.now()
+        conditions.append("(e.date > :today OR (e.date = :today AND e.start_time > :now_time))")
+        params['today']=now.strftime("%Y-%m-%d")
+        params['now_time']=now.strftime("%H:%M")
+    if args.get('available') in ('1','true'):
+        conditions.append("EXISTS (SELECT 1 FROM SEAT s WHERE s.event_id=e.id AND s.status='A')")
+    return conditions,params,None
+
+
+SORTS={'date':'e.date, e.start_time','price':'e.price, e.date, e.start_time','name':'e.name COLLATE NOCASE'}
+
+
 class ViewEvents(Resource):
+    """Lists events (organizers see only their own). Optional query params:
+    q (name/venue substring), venue, date_from, date_to, upcoming=1, available=1,
+    sort=date|price|name, order=asc|desc."""
+
     @jwt_required()
     def get(self):
-        from backend.models.models import Users
-        me=Users.query.get(int(get_jwt_identity()))
-        only_mine=me is not None and me.role=='organizer'
-        sql=text("""
+        me=db.session.get(Users,int(get_jwt_identity()))
+        if me is None:
+            # A token outliving its account used to fall through to the unfiltered list of every
+            # organizer's events.
+            return {'message':'account not found, please log in again'},401
+        conditions,params,error=_event_filters(request.args)
+        if error:
+            return error
+        sort=request.args.get('sort','date')
+        order=request.args.get('order','asc')
+        if sort not in SORTS or order not in ('asc','desc'):
+            return {'message':f"sort must be one of {', '.join(SORTS)} and order asc or desc"},400
+        if me.role=='organizer':
+            conditions.append("e.organizer_id = :oid")
+            params['oid']=me.id
+        where=f"WHERE {' AND '.join(conditions)}" if conditions else ''
+        order_by=', '.join(f'{col} {order.upper()}' for col in SORTS[sort].split(', '))
+        sql=text(f"""
             SELECT e.*,
                 (SELECT COUNT(*) FROM SEAT s WHERE s.event_id=e.id AND s.status='A') AS available,
                 (SELECT COUNT(*) FROM SEAT s WHERE s.event_id=e.id AND s.status='B') AS booked
             FROM EVENT e
-            WHERE (:oid IS NULL OR e.organizer_id=:oid)
-            ORDER BY e.date, e.start_time
+            {where}
+            ORDER BY {order_by}
         """)
-        result=db.session.execute(sql,{'oid':me.id if only_mine else None})
-        events=[dict(row._mapping) for row in result]
-        full_events=[]
-        for event in events:
-            spo=Seat.query.filter_by(event_id=event['id']).order_by(Seat.row,Seat.number).all()
-            seats=[{'id':s.id,'row':s.row,'number':s.number,'status':s.status} for s in spo]
-            ev=dict(event)
-            ev['seats']=seats
-            full_events.append(ev)
-        return {'message':'here are the details','all_events':full_events},200
+        events=[dict(row._mapping) for row in db.session.execute(sql,params)]
+        seats_by_event={ev['id']:[] for ev in events}
+        if events:
+            seats=Seat.query.filter(Seat.event_id.in_(seats_by_event)).order_by(Seat.row,Seat.number).all()
+            for s in seats:
+                seats_by_event[s.event_id].append({'id':s.id,'row':s.row,'number':s.number,'status':s.status})
+        for ev in events:
+            ev['seats']=seats_by_event[ev['id']]
+        return {'message':'here are the details','all_events':events},200
