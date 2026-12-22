@@ -105,29 +105,24 @@ class EditEvent(Resource):
         event.total_seats=total_seats
 
         if total_seats>old_total:
-            existing=Seat.query.filter_by(event_id=event_id).count()
-            count=existing
-            for r in ROWS:
-                for n in range(1,SEATS_PER_ROW+1):
-                    if count>=total_seats:
-                        break
-                    exists=Seat.query.filter_by(event_id=event_id,row=r,number=n).first()
-                    if not exists:
-                        seat=Seat(event_id=event_id,row=r,number=n)
-                        db.session.add(seat)
-                        count+=1
-                if count>=total_seats:
-                    break
+            taken={(row,number) for row,number in db.session.query(Seat.row,Seat.number).filter_by(event_id=event_id)}
+            free=((r,n) for r in ROWS for n in range(1,SEATS_PER_ROW+1) if (r,n) not in taken)
+            for _ in range(total_seats-len(taken)):
+                r,n=next(free)
+                db.session.add(Seat(event_id=event_id,row=r,number=n))
         elif total_seats<old_total:
-            available=Seat.query.filter_by(event_id=event_id,status='A').count()
             to_remove=old_total-total_seats
-            if to_remove<=available:
-                # Remove from the back of the hall so the remaining seats stay in contiguous rows.
-                seats_to_del=Seat.query.filter_by(event_id=event_id,status='A').order_by(Seat.row.desc(),Seat.number.desc()).limit(to_remove).all()
-                for s in seats_to_del:
-                    db.session.delete(s)
-            else:
+            # Deleting a seat cascades to its bookings, so a seat that was booked and later cancelled
+            # would take that cancelled booking out of the holder's history. Only remove seats that
+            # have never been booked, starting from the back of the hall.
+            never_booked=~Seat.bookings.any()
+            seats_to_del=(Seat.query.filter(Seat.event_id==event_id,Seat.status=='A',never_booked)
+                          .order_by(Seat.row.desc(),Seat.number.desc()).limit(to_remove).all())
+            if len(seats_to_del)<to_remove:
+                db.session.rollback()
                 return {'message':'Free up seats first to reduce'},409
+            for s in seats_to_del:
+                db.session.delete(s)
 
         db.session.commit()
         return {'message':'event updated successfully'},200

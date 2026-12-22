@@ -252,3 +252,23 @@ def test_unpadded_dates_and_times_are_normalised(client):
     user = signup(client, 'fan@example.com')
     events = client.get('/admin/home?date_to=2099-01-06', headers=user).get_json()['all_events']
     assert [e['name'] for e in events] == ['Jazz Night']
+
+
+def test_shrinking_an_event_keeps_cancelled_bookings_in_history(client):
+    organizer = signup(client, 'org@example.com', 'organizer')
+    event = make_event(client, organizer)  # 12 seats: A1-A10, B1, B2
+    user = signup(client, 'fan@example.com')
+    book(client, user, event, seat_index=11)  # B2, the back seat
+    booking_id = client.get('/user/home', headers=user).get_json()['all_bookings'][0]['id']
+    assert client.put(f'/user/release/{booking_id}', headers=user).status_code == 200
+    assert client.put(f"/admin/edit_lot/{event['id']}", headers=organizer,
+                      json={**EVENT, 'total_seats': 10}).status_code == 200
+    history = client.get('/user/home', headers=user).get_json()['all_bookings']
+    assert [b['status'] for b in history] == ['cancelled']
+    seats = client.get('/admin/home', headers=organizer).get_json()['all_events'][0]['seats']
+    assert [f"{s['row']}{s['number']}" for s in seats] == [f'A{n}' for n in range(1, 10)] + ['B2']
+    # Growing again fills the gaps without duplicating positions.
+    assert client.put(f"/admin/edit_lot/{event['id']}", headers=organizer,
+                      json={**EVENT, 'total_seats': 13}).status_code == 200
+    seats = client.get('/admin/home', headers=organizer).get_json()['all_events'][0]['seats']
+    assert [f"{s['row']}{s['number']}" for s in seats] == [f'A{n}' for n in range(1, 11)] + ['B1', 'B2', 'B3']
