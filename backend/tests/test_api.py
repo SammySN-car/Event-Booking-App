@@ -272,3 +272,13 @@ def test_shrinking_an_event_keeps_cancelled_bookings_in_history(client):
                       json={**EVENT, 'total_seats': 13}).status_code == 200
     seats = client.get('/admin/home', headers=organizer).get_json()['all_events'][0]['seats']
     assert [f"{s['row']}{s['number']}" for s in seats] == [f'A{n}' for n in range(1, 11)] + ['B1', 'B2', 'B3']
+
+
+def test_csv_export_neutralises_spreadsheet_formulas(client):
+    organizer = signup(client, 'org@example.com', 'organizer')
+    event = make_event(client, organizer, name='=HYPERLINK("http://evil")', venue='@SUM(A1)')
+    user = signup(client, 'fan@example.com')
+    book(client, user, event)
+    name = client.get('/user/export_csv', headers=user).get_json()['file_name']
+    body = client.get(f'/user/export_csv/{name}', headers=user).get_data(as_text=True)
+    assert '\'=HYPERLINK' in body and "'@SUM(A1)" in body
