@@ -238,3 +238,17 @@ def test_non_text_credentials_are_rejected_not_crashed(client):
     signup(client, 'fan@example.com')
     assert client.post('/login', json={'email_id': 'fan@example.com', 'password': 1234}).status_code == 400
     assert client.post('/login', json={'email_id': ['fan@example.com'], 'password': 'pw'}).status_code == 400
+
+
+def test_unpadded_dates_and_times_are_normalised(client):
+    organizer = signup(client, 'org@example.com', 'organizer')
+    # "9:30" < "10:00" only once padded; unpadded it used to be rejected as starting after it ends.
+    event = make_event(client, organizer, date='2099-1-5', start_time='9:30', end_time='10:00')
+    assert (event['date'], event['start_time'], event['end_time']) == ('2099-01-05', '09:30', '10:00')
+    # And an end before the start must not slip through string comparison ("10:00" < "9:30").
+    res = client.post('/admin/add_lot', headers=organizer, json={**EVENT, 'start_time': '10:00', 'end_time': '9:30'})
+    assert res.status_code == 400
+    make_event(client, organizer, name='Later', date='2099-01-10')
+    user = signup(client, 'fan@example.com')
+    events = client.get('/admin/home?date_to=2099-01-06', headers=user).get_json()['all_events']
+    assert [e['name'] for e in events] == ['Jazz Night']

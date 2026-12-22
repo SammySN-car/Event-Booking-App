@@ -18,12 +18,17 @@ def _validate(data):
     if not all([fields['name'],fields['venue'],fields['date'],fields['start_time'],fields['end_time'],fields['total_seats']]):
         return None,({'message':'require all details'},400)
     try:
-        datetime.strptime(f"{fields['date']} {fields['start_time']}","%Y-%m-%d %H:%M")
-        datetime.strptime(fields['end_time'],"%H:%M")
+        start=datetime.strptime(f"{fields['date']} {fields['start_time']}","%Y-%m-%d %H:%M")
+        end=datetime.strptime(fields['end_time'],"%H:%M")
         fields['total_seats']=int(fields['total_seats'])
         fields['price']=int(fields['price'] or 0)
     except (TypeError,ValueError):
         return None,({'message':'Check the date, times, price and seat count'},400)
+    # strptime accepts "2099-1-5" and "9:30"; store zero-padded values because the list filters,
+    # sorting and the start/end check below compare these columns as strings.
+    fields['date']=start.strftime("%Y-%m-%d")
+    fields['start_time']=start.strftime("%H:%M")
+    fields['end_time']=end.strftime("%H:%M")
     if fields['start_time']>=fields['end_time']:
         return None,({'message':'Start time must be before end time'},400)
     # Seats are laid out as rows A-Z of ten; more than that used to be dropped silently.
